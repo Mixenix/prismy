@@ -1,0 +1,39 @@
+# Local reverse-engineering material: real subscription links, UUIDs, providers, keys.
+# Never commit anything from this directory.
+reference/
+
+# Gradle
+.gradle/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Kotlin
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Secrets and machine-specific config
+*.env
+.env
+local.properties
+*.keystore
+*.jks
+
+# Logs, crash dumps, runtime artifacts
+*.log
+*.hprof
+hs_err_pid*
+out/
+
+# Downloaded Xray-core runtime (see scripts/fetch-xray.sh)
+tools/xray/
+
+# OS
+.DS_Store
+tools/yt-dlp/

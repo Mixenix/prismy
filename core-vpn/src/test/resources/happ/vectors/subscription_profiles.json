@@ -1,0 +1,644 @@
+[
+  {
+    "remarks": "Test Germany",
+    "log": {
+      "loglevel": "none"
+    },
+    "dns": {
+      "queryStrategy": "UseIP",
+      "servers": [
+        "1.1.1.1",
+        "8.8.8.8",
+        {
+          "address": "203.0.113.53",
+          "port": 53,
+          "domains": [
+            "domain:local.test"
+          ]
+        }
+      ]
+    },
+    "inbounds": [
+      {
+        "tag": "MIXED",
+        "protocol": "mixed",
+        "listen": "127.0.0.1",
+        "port": 10808
+      },
+      {
+        "tag": "HTTP",
+        "protocol": "http",
+        "listen": "127.0.0.1",
+        "port": 10809
+      },
+      {
+        "tag": "ENTRY-SOCKS",
+        "protocol": "socks",
+        "listen": "127.0.0.1",
+        "port": 10811,
+        "settings": {
+          "udp": false,
+          "users": [
+            {
+              "user": "entry",
+              "pass": "entry-pass"
+            }
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "203.0.113.10",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "server.test"
+          }
+        }
+      },
+      {
+        "tag": "ENTRY-1-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "203.0.113.10",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "server.test"
+          }
+        }
+      },
+      {
+        "tag": "ENTRY-2-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "203.0.113.10",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "server.test"
+          }
+        }
+      },
+      {
+        "tag": "via-entry",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "203.0.113.10",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "server.test"
+          },
+          "sockopt": {
+            "dialerProxy": "ENTRY-IN"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole",
+        "settings": {}
+      },
+      {
+        "tag": "block-http",
+        "protocol": "blackhole",
+        "settings": {
+          "response": {
+            "type": "http"
+          }
+        }
+      },
+      {
+        "tag": "LOOP-01",
+        "protocol": "loopback",
+        "settings": {
+          "inboundTag": "01-REROUTE"
+        }
+      },
+      {
+        "tag": "ENTRY-IN",
+        "protocol": "socks",
+        "settings": {
+          "servers": [
+            {
+              "address": "127.0.0.1",
+              "port": 10811,
+              "users": [
+                {
+                  "user": "entry",
+                  "pass": "entry-pass"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "routing": {
+      "domainStrategy": "IPIfNonMatch",
+      "balancers": [
+        {
+          "tag": "PROXY-BAL",
+          "selector": [
+            "proxy"
+          ],
+          "strategy": {
+            "type": "leastPing"
+          }
+        },
+        {
+          "tag": "01-FALLBACK",
+          "selector": [
+            "ENTRY-1-"
+          ],
+          "strategy": {
+            "type": "leastLoad"
+          }
+        },
+        {
+          "tag": "02-FALLBACK",
+          "selector": [
+            "ENTRY-2-"
+          ],
+          "strategy": {
+            "type": "leastPing"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "type": "field",
+          "ip": [
+            "::/0"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "udp",
+          "port": "443",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "inboundTag": [
+            "ENTRY-SOCKS"
+          ],
+          "balancerTag": "01-FALLBACK"
+        },
+        {
+          "type": "field",
+          "inboundTag": [
+            "01-REROUTE"
+          ],
+          "balancerTag": "02-FALLBACK"
+        },
+        {
+          "type": "field",
+          "ip": [
+            "198.51.100.0/24"
+          ],
+          "balancerTag": "PROXY-BAL"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "domain:provider.test",
+            "domain:api.provider.test"
+          ],
+          "balancerTag": "PROXY-BAL"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:private"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "ip": [
+            "geoip:private"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:yandex.test"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "ip": [
+            "geoip:ru"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "balancerTag": "PROXY-BAL"
+        }
+      ]
+    },
+    "burstObservatory": {
+      "subjectSelector": [
+        "proxy"
+      ],
+      "pingConfig": {
+        "destination": "https://www.gstatic.com/generate_204",
+        "interval": "1m",
+        "timeout": "5s",
+        "sampling": 3
+      }
+    }
+  },
+  {
+    "remarks": "Test USA",
+    "log": {
+      "loglevel": "none"
+    },
+    "dns": {
+      "queryStrategy": "UseIP",
+      "servers": [
+        "1.1.1.1",
+        "8.8.8.8",
+        {
+          "address": "203.0.113.53",
+          "port": 53,
+          "domains": [
+            "domain:local.test"
+          ]
+        }
+      ]
+    },
+    "inbounds": [
+      {
+        "tag": "MIXED",
+        "protocol": "mixed",
+        "listen": "127.0.0.1",
+        "port": 10808
+      },
+      {
+        "tag": "HTTP",
+        "protocol": "http",
+        "listen": "127.0.0.1",
+        "port": 10809
+      },
+      {
+        "tag": "ENTRY-SOCKS",
+        "protocol": "socks",
+        "listen": "127.0.0.1",
+        "port": 10811,
+        "settings": {
+          "udp": false,
+          "users": [
+            {
+              "user": "entry",
+              "pass": "entry-pass"
+            }
+          ]
+        }
+      }
+    ],
+    "outbounds": [
+      {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "203.0.113.10",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "server.test"
+          }
+        }
+      },
+      {
+        "tag": "ENTRY-1-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "203.0.113.10",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "server.test"
+          }
+        }
+      },
+      {
+        "tag": "ENTRY-2-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "203.0.113.10",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "server.test"
+          }
+        }
+      },
+      {
+        "tag": "via-entry",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "203.0.113.10",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "server.test"
+          },
+          "sockopt": {
+            "dialerProxy": "ENTRY-IN"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIP"
+        }
+      },
+      {
+        "tag": "block",
+        "protocol": "blackhole",
+        "settings": {}
+      },
+      {
+        "tag": "block-http",
+        "protocol": "blackhole",
+        "settings": {
+          "response": {
+            "type": "http"
+          }
+        }
+      },
+      {
+        "tag": "LOOP-01",
+        "protocol": "loopback",
+        "settings": {
+          "inboundTag": "01-REROUTE"
+        }
+      },
+      {
+        "tag": "ENTRY-IN",
+        "protocol": "socks",
+        "settings": {
+          "servers": [
+            {
+              "address": "127.0.0.1",
+              "port": 10811,
+              "users": [
+                {
+                  "user": "entry",
+                  "pass": "entry-pass"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "routing": {
+      "domainStrategy": "IPIfNonMatch",
+      "balancers": [
+        {
+          "tag": "PROXY-BAL",
+          "selector": [
+            "proxy"
+          ],
+          "strategy": {
+            "type": "leastPing"
+          }
+        },
+        {
+          "tag": "01-FALLBACK",
+          "selector": [
+            "ENTRY-1-"
+          ],
+          "strategy": {
+            "type": "leastLoad"
+          }
+        },
+        {
+          "tag": "02-FALLBACK",
+          "selector": [
+            "ENTRY-2-"
+          ],
+          "strategy": {
+            "type": "leastPing"
+          }
+        }
+      ],
+      "rules": [
+        {
+          "type": "field",
+          "ip": [
+            "::/0"
+          ],
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "network": "udp",
+          "port": "443",
+          "outboundTag": "block"
+        },
+        {
+          "type": "field",
+          "inboundTag": [
+            "ENTRY-SOCKS"
+          ],
+          "balancerTag": "01-FALLBACK"
+        },
+        {
+          "type": "field",
+          "inboundTag": [
+            "01-REROUTE"
+          ],
+          "balancerTag": "02-FALLBACK"
+        },
+        {
+          "type": "field",
+          "ip": [
+            "198.51.100.0/24"
+          ],
+          "balancerTag": "PROXY-BAL"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "domain:provider.test",
+            "domain:api.provider.test"
+          ],
+          "balancerTag": "PROXY-BAL"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:private"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "ip": [
+            "geoip:private"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "domain": [
+            "geosite:category-ru",
+            "domain:yandex.test"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "ip": [
+            "geoip:ru"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "balancerTag": "PROXY-BAL"
+        }
+      ]
+    },
+    "burstObservatory": {
+      "subjectSelector": [
+        "proxy"
+      ],
+      "pingConfig": {
+        "destination": "https://www.gstatic.com/generate_204",
+        "interval": "1m",
+        "timeout": "5s",
+        "sampling": 3
+      }
+    }
+  }
+]

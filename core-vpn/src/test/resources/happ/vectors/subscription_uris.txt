@@ -1,0 +1,2 @@
+vless://00000000-0000-0000-0000-000000000000@198.51.100.10:443?encryption=none&security=tls&sni=server.test&type=tcp#Test%20URI%20One
+trojan://synthetic-password@198.51.100.11:443?security=tls&sni=server.test#Test%20URI%20Two

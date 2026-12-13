@@ -1,0 +1,91 @@
+package io.prismy.core.music.ytdlp
+
+import io.prismy.core.music.AudioQuality
+import io.prismy.core.music.StreamSource
+import io.prismy.core.vpn.ProxyEndpoint
+import io.prismy.core.vpn.ProxyEndpointProvider
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class YtDlpSourceTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val clock = Clock.fixed(Instant.parse("2026-12-13T12:00:00Z"), ZoneOffset.UTC)
+    private val endpoint = ProxyEndpoint(host = "127.0.0.1", socksPort = 1080, httpPort = 18080, entryPort = null)
+    private val provider = ProxyEndpointProvider { endpoint }
+
+    private fun script(body: String, path: Path = directory.resolve("yt-dlp")): Path {
+        path.parent?.let(Files::createDirectories)
+        Files.writeString(path, "#!/bin/sh\n$body\n")
+        Files.setPosixFilePermissions(
+            path,
+            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
+        )
+        return path
+    }
+
+    @Test
+    fun `resolves url and forwards the proxy`() = runTest {
+        val argsFile = directory.resolve("args.txt")
+        val binary = script(
+            "printf '%s\\n' \"\$@\" > '${argsFile}'\n" +
+                "printf 'https://media.invalid/audio?expire=2000000000\\twebm\\t128.4\\n'",
+        )
+        val source = YtDlpSource(binary, provider, clock, timeoutMs = 5_000)
+
+        val stream = requireNotNull(source.resolve("vid00000001", AudioQuality.STANDARD))
+
+        assertEquals(StreamSource.YTDLP, stream.source)
+        assertEquals("audio/webm", stream.mimeType)
+        assertEquals(128, stream.bitrateKbps)
+        assertEquals(Instant.ofEpochSecond(2_000_000_000), stream.expiresAt)
+        val args = Files.readAllLines(argsFile)
+        assertTrue(args.contains("--proxy"))
+        assertTrue(args.contains("http://127.0.0.1:18080"))
+        assertTrue(args.any { it.endsWith("watch?v=vid00000001") })
+    }
+
+    @Test
+    fun `retries once after a transient failure`() = runTest {
+        val marker = directory.resolve("retry-marker")
+        val binary = script(
+            "if [ -f '${marker}' ]; then\n" +
+                "  printf 'https://media.invalid/audio?expire=2000000000\\twebm\\t96\\n'\n" +
+                "else\n  touch '${marker}'\n  exit 1\nfi",
+        )
+        val source = YtDlpSource(binary, provider, clock, timeoutMs = 5_000)
+
+        val stream = requireNotNull(source.resolve("vid00000001", AudioQuality.STANDARD))
+
+        assertEquals("audio/webm", stream.mimeType)
+        assertEquals(96, stream.bitrateKbps)
+    }
+
+    @Test
+    fun `non zero exit returns null`() = runTest {
+        val binary = script("exit 3")
+        val source = YtDlpSource(binary, provider, clock, timeoutMs = 5_000)
+
+        assertNull(source.resolve("vid00000001", AudioQuality.STANDARD))
+    }
+
+    @Test
+    fun `locate prefers configured binary`() {
+        val binary = script("exit 0", directory.resolve("tools/yt-dlp/yt-dlp"))
+
+        assertEquals(binary, YtDlpSource.locate(projectRoot = directory, pathVariable = ""))
+        assertFalse(Files.isExecutable(directory.resolve("missing")))
+    }
+}

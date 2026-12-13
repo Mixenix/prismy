@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ -z "${JAVA_HOME:-}" ]]; then
+    if [[ -n "${PRISMY_JDK21:-}" ]]; then
+        export JAVA_HOME="${PRISMY_JDK21}"
+    elif [[ -d /mnt/windisk/toolchain/jdk21 ]]; then
+        export JAVA_HOME=/mnt/windisk/toolchain/jdk21
+    elif command -v java >/dev/null 2>&1; then
+        export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+    fi
+fi
+
+if [[ -z "${GRADLE_USER_HOME:-}" ]]; then
+    if [[ -n "${PRISMY_GRADLE_HOME:-}" ]]; then
+        export GRADLE_USER_HOME="${PRISMY_GRADLE_HOME}"
+    elif [[ -d /mnt/windisk/gradle-home ]]; then
+        export GRADLE_USER_HOME=/mnt/windisk/gradle-home
+    fi
+fi
+
+exec "${root}/gradlew" "$@"

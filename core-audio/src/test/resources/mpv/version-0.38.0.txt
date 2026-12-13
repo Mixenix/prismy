@@ -1,0 +1,9 @@
+mpv v0.38.0 Copyright © 2000-2024 mpv/MPlayer/mplayer2 projects
+ built on Mon Apr 22 00:00:00 UTC 2024
+libplacebo version: v7.349.0
+FFmpeg version: 7.0
+FFmpeg library versions:
+   libavutil       59.8.100
+   libavcodec      61.3.100
+   libavformat     61.1.100
+   libavfilter     10.1.100

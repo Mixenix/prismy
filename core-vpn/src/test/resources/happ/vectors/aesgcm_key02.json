@@ -1,0 +1,10 @@
+{
+  "kind": "aesgcm",
+  "keyId": "key02",
+  "keyB64": "a2V5MDI6K10lNGlqI1AiLw==",
+  "ivB64": "a2tra2tra2tra2tr",
+  "plaintextB64": "eyJwcm9maWxlcyI6W10sInZlY3RvciI6ImtleTAyLXB1YmxpYy10ZXN0LWtleSJ9",
+  "ciphertextB64": "pyA0H3bdu27NCdq745jXRTCFAUCU1P7uLNmesJVIobln7PcuRLO46F8iHbwh+gTa",
+  "tagB64": "ygfVLJYKIluF4CUkKUoSHA==",
+  "tamperedTagB64": "ywfVLJYKIluF4CUkKUoSHA=="
+}

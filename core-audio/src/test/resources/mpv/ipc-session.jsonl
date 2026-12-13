@@ -1,0 +1,8 @@
+{"event":"file-loaded"}
+{"event":"property-change","name":"duration","data":213.44}
+{"event":"property-change","name":"time-pos","data":0.0}
+{"event":"property-change","name":"pause","data":false}
+{"event":"property-change","name":"eof-reached","data":false}
+{"event":"property-change","name":"volume","data":100.0}
+{"event":"playback-restart"}
+{"event":"end-file","reason":"eof"}

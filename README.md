@@ -1,0 +1,93 @@
+# Prismy
+
+Десктопный клиент **YouTube Music** для Linux (Arch Linux, Wayland/KDE) на Kotlin +
+Compose for Desktop, с встроенным **per-app VPN** по подписке Happ (`happ://`) без TUN и
+без root, и с настраиваемой папкой кэша/оффлайна.
+
+Статус: **M2 — музыка + mpv + тексты реализованы** (237 тестов), ожидает подтверждения перехода к M3.
+
+## Документы
+
+- [docs/SPEC.md](docs/SPEC.md) — требования, точные алгоритмы `happ://crypt5`/AES-GCM,
+  нормализация Xray Track B, бюджеты скорости, безопасность.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — модули, порты/адаптеры, потоки данных,
+  конкурентность, ADR.
+- [docs/MILESTONES.md](docs/MILESTONES.md) — план M0–M5, TDD-инвентарь, критерии приёмки.
+
+## Модули
+
+| Модуль | Назначение |
+|---|---|
+| `:core-vpn` | импорт/крипто Happ, подписка, нормализация Xray, процесс xray, пинг |
+| `:core-music` | InnerTube, каскадный резолв потока, URL-кэш, префетч |
+| `:core-lyrics` | LRCLIB + YT Music + локальный LRC, парсер (plain/karaoke) |
+| `:core-audio` | mpv JSON IPC, локальный HTTP-стример, очередь, recovery |
+| `:core-storage` | SQLite, кэш/LRU/pinned, миграция папки, секреты, библиотека |
+| `:core-linux` | MPRIS 2, нативный выбор каталога, трей (M5) |
+| `:app-desktop` | Compose UI (M4), composition root |
+| `:cli` | проверочные команды M1/M2 |
+
+## Сборка
+
+Требования: JDK 21 (toolchain), Gradle wrapper (входит), Linux-бинарники `xray` и `mpv`
+для M1+/M2+.
+
+```bash
+cd /home/mixantax/JavaProject
+./gradlew build
+./gradlew test
+./gradlew :app-desktop:run
+```
+
+## CLI-проверка VPN (M1)
+
+Xray-core можно положить в `tools/xray/` (gitignored) скриптом:
+
+```bash
+scripts/fetch-xray.sh              # скачивает Xray-core 26.11.9 + geoip/geosite
+scripts/fetch-ytdlp.sh             # опциональный внешний резолвер потоков (gitignored)
+./gradlew :cli:installDist
+CLI=cli/build/install/cli/bin/cli
+
+$CLI import --file /path/to/happ-link.txt   # расшифровка и кэш подписки
+$CLI locations                              # локации (без секретов)
+$CLI check loc-1                            # старт xray → api.ipify.org → остановка
+$CLI serve loc-1                            # foreground, печатает httpPort; Ctrl+C
+# в другом терминале, пока serve работает:
+curl -x http://127.0.0.1:<httpPort> https://api.ipify.org
+$CLI stop                                   # остановить foreground serve
+```
+
+Музыкальный вертикальный срез M2 (mpv + синхронные тексты):
+
+```bash
+$CLI search "Adele Hello" --location loc-5
+$CLI lyrics Ei8UnOPJX7w --location loc-5
+$CLI play   Ei8UnOPJX7w --location loc-5          # mpv; Ctrl+C останавливает
+# альтернативные маршруты:
+$CLI search "Adele Hello" --direct
+$CLI search "Adele Hello" --proxy http://127.0.0.1:<httpPort>   # к запущенному cli serve
+```
+
+Примечание: YouTube периодически отвечает `LOGIN_REQUIRED` на player-запросы с
+VPN-датацентровых IP. `MusicApi` в этом случае берёт метаданные через oEmbed, а
+`StreamResolver` проходит каскад до опционального `yt-dlp` (`scripts/fetch-ytdlp.sh`);
+без него воспроизведение на такой ноде недоступно. Подробности — в отчёте M2.
+
+Кэш подписки CLI: `~/.local/share/prismy/cli/` (AES-256-GCM, файлы `0600`);
+xray-конфиг живёт в `$XDG_RUNTIME_DIR/prismy/` (`0600`) и удаляется при остановке.
+
+Первый запуск скачает JDK 21 (Gradle daemon JVM criteria + foojay) и зависимости;
+повторные — быстрые. Если JDK 21 уже установлен и хочется использовать локальный кэш,
+используйте `scripts/gradlew-local` (переменные `PRISMY_JDK21` / `PRISMY_GRADLE_HOME`).
+
+## Безопасность
+
+- В репозитории нет реальных ссылок подписок, UUID, ключей провайдера и конфигов;
+  локальные референсы и данные лежат в `reference/`, которая в `.gitignore`.
+- Секреты не логируются; модели с секретами имеют redacted `toString()`.
+- Python-референс расшифровки не входит в сборку и не вызывается в рантайме.
+- v1 keyring содержит только `vdfzfoff` + `key11` (решение пользователя); остальные маркеры
+  дают `ImportError.UnknownMarker`, `crypt..crypt4` — `UnsupportedCryptVersion`.
+- `NewPipeExtractor` (GPLv3, JitPack) — зависимость M2; `yt-dlp` — опциональный внешний
+  бинарник, не входит в дистрибутив и не коммитится (`tools/yt-dlp/`).

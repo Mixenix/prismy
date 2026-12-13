@@ -1,0 +1,352 @@
+# Prismy — план этапов (M0 → M5)
+
+Методология: **SDD → Kernel TDD → вертикальные срезы**. Каждый этап заканчивается
+зелёным `./gradlew test`, отчётом (файлы/статус/команда проверки) и **паузой до
+подтверждения пользователя**. Никакой код следующего этапа до подтверждения.
+
+Окружение текущей машины: Arch Linux, Wayland/KDE, JDK 21 (скачивается Gradle при первом
+запуске), Gradle 9.9.4 wrapper. Во всех командах ниже подразумевается:
+
+```bash
+cd /home/mixantax/JavaProject
+./gradlew <task>                  # либо scripts/gradlew-local <task> для локального JDK/кэша
+```
+
+## M0 — SDD + скелет (ЗАВЕРШЁН, ожидает подтверждения)
+
+**Цель:** проектные документы и компилируемый multi-module каркас со всеми моделями и
+портами, без реализации.
+
+**Deliverables:**
+
+- `docs/SPEC.md` (точные алгоритмы Happ, нормализация, инварианты, бюджеты);
+- `docs/ARCHITECTURE.md` (модули, порты/адаптеры, потоки данных, ADR);
+- `docs/MILESTONES.md` (этот файл);
+- `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`,
+  `gradle.properties`, wrapper 9.9.4;
+- модули: `:core-vpn`, `:core-music`, `:core-lyrics`, `:core-audio`, `:core-storage`,
+  `:core-linux`, `:app-desktop`, `:cli`;
+- доменные модели, sealed-ошибки и интерфейсы-порты (см. ARCHITECTURE §3);
+- `AppContainer` (composition root, без реализаций);
+- smoke-тесты моделей + redaction-тесты (17 тестов);
+- `.gitignore` c `reference/`, `scripts/gradlew-local`, `README.md`.
+
+**Acceptance (проверено):**
+
+- `scripts/gradlew-local build` → `BUILD SUCCESSFUL`;
+- `scripts/gradlew-local test` → 17 тестов, 0 failures, 0 errors;
+- `scripts/gradlew-local :app-desktop:run` открывает окно «Prismy» (ручная проверка ниже);
+- ни один секрет из `reference/` не скопирован в проект.
+
+**Manual check (M0):**
+
+```bash
+cd /home/mixantax/JavaProject
+scripts/gradlew-local build          # сборка всех модулей
+scripts/gradlew-local test           # JUnit 5, 17 тестов
+scripts/gradlew-local :app-desktop:run   # окно Prismy; закрыть окно/ Ctrl+C
+```
+
+**Gate:** ждём команду пользователя на M1. После подтверждения — M1 строго по TDD.
+
+---
+
+## M1 — Ядро VPN (`:core-vpn`) + CLI-проверка (ВЫПОЛНЕН, ожидает подтверждения M2)
+
+**Цель:** импорт `happ://crypt5`, расшифровка подписки, нормализация, запуск xray,
+переключение локации, смена egress IP.
+
+**Результат M1 (2026-12-13):** `:core-vpn` — 79 тестов, `:cli` — 4 теста (всего по проекту
+93, 0 падений, включая интеграционные тесты с реальным Xray-core 26.11.9). Python-векторы
+(`tools/gen_happ_vectors.py`) проверены эталонным алгоритмом и успешно расшифрованы Kotlin.
+CLI на живой подписке: `import` → 5 локаций; `check` меняет egress IP относительно прямого
+подключения; `serve` держит xray в foreground, HTTP-прокси отдаёт трафик; `stop`/SIGINT
+удаляют процесс, временный конфиг и pid-файл.
+
+### M1.1. Криптоядро (TDD)
+
+Порядок: сначала тесты, потом реализация.
+
+1. `Crypt5Cipher`:
+   - синтетический payload, сгенерированный Python-референсом (dev-time) с
+     `vdfzfoff`-ключом и salted-layout; Kotlin расшифровывает → ожидаемый URL;
+   - legacy-layout вектор;
+   - оба layout'а падают → `ImportError.DecryptionFailed`;
+   - неизвестный маркер → `UnknownMarker`;
+   - `b64_flex`: whitespace/URL-safe/недостающий padding/неалфавитные символы;
+   - `block_pair_swap`/`swap_pairs`: хвосты <4 и непарный байт.
+2. `AesGcmDecryptor`:
+   - **официальный публичный key02** (Happ docs): Python-вектор (key02, IV
+     `kkkkkkkkkkkk`, фиксированный plaintext) → Kotlin decrypt = plaintext;
+   - `key11` синтетический вектор;
+   - bit-flip tag → `AEADBadTagException`-обёртка `SubscriptionError.BodyDecryptionFailed`;
+   - неверный key id → ошибка.
+3. Генерация векторов: `tools/gen_happ_vectors.py` (только dev, вне сборки) пишет
+   `core-vpn/src/test/resources/happ/vectors/*.json`; одновременно прогоняются
+   **Python-эталон и Kotlin-тест**, результаты фиксируются в отчёте M1.
+
+### M1.2. Импорт и подписка (TDD)
+
+4. `LinkImporter`: `crypt5`, `add`, URL-encoded обёртка, `https://`, одиночные URI,
+   base64/plain списки, мусор/пустота; рекурсия `add`.
+5. `SubscriptionParser`: JSON-массив Happ (с `remarks`), base64 URI-список, plain URI;
+   заголовки `profile-title`/`announce` (включая `base64:`), `profile-update-interval`,
+   `support-url`, `providerid`, `subscription-userinfo`.
+6. `DecoyDetected`: `*.example`-домены, «ОБНОВИТЕ HAPP»/«ОБНОВИТЕ КЛЮЧ», base64-обёртка;
+   проверка, что кэш подписки не перезаписан.
+7. `SubscriptionFetcher` на MockWebServer: UA `Happ/4.6.0`, `Accept: */*`, retry,
+   таймауты (конфигурируемые в тесте), AES-GCM-путь (тело + `encrypt-tag`).
+
+### M1.3. Нормализатор (TDD)
+
+8. Синтетический «провайдерский» конфиг (без реальных серверов/ключей):
+   `MIXED/HTTP/ENTRY-SOCKS`, `proxy/ENTRY-*/via-entry/direct/block/LOOP-01/ENTRY-IN`,
+   balancers, правила `block ::/0`, `block udp:443`, `PROXY-BAL`, `direct geosite:private`,
+   `direct geosite:category-ru`, `direct geoip:ru`.
+9. Тесты:
+   - удалены `mixed`/`http`/`tun`; добавлены `app-socks`/`app-http` на 127.0.0.1;
+   - `ENTRY-SOCKS` перевешен на `entryPort`, `users` сохранены;
+   - `ENTRY-IN.servers[0]` → `127.0.0.1:entryPort`, `users` сохранены;
+   - `remarks` и неизвестные поля верхнего уровня удалены;
+   - balancers/routing/burstObservatory/dns сохранены;
+   - `forceProxyAll=true` удаляет `direct`-правила не-приватных домен/IP, сохраняет
+     `block`, `geosite:private`, `geoip:private`, сервисные `ENTRY-*`/`01-REROUTE`;
+   - `forceProxyAll=false` — правила не тронуты;
+   - битый/неподдерживаемый конфиг → degraded fallback с `degradedMode=true`.
+10. `PortAllocator`: 3 различных свободных порта; все сокеты открыты одновременно
+    (тест с инъекцией фабрики сокетов и проверкой порядка close).
+
+### M1.4. Xray process manager + pinger (интеграция)
+
+11. `XrayInstallation`: поиск бинарника, версия, `MissingGeoAssets`, `XRAY_LOCATION_ASSET`.
+12. `XrayProcessManager`: start/ready/stop, SIGTERM→SIGKILL, temp-файл `0600` и его удаление,
+    shutdown hook, отсутствие зомби (проверить `ProcessHandle`), конфиг с `geoip:` при
+    отсутствии ассетов → ошибка до старта.
+13. `LocationPinger`: параллельный пинг ≤4, таймаут, гарантированная очистка процессов.
+14. `DefaultVpnController`: DIRECT/PROXY, переключение локации, `evictAll()`-hook,
+    инвалидация stream URL (проверка через фейковые зависимости).
+
+### M1.5. CLI-верификация
+
+Команды:
+
+```bash
+scripts/gradlew-local :cli:installDist
+cli/build/install/cli/bin/cli import --file /path/to/link.txt   # без логов секретов
+cli/build/install/cli/bin/cli locations                # remarks + id
+cli/build/install/cli/bin/cli check <locationId>       # поднять xray → GET api.ipify.org → остановить
+cli/build/install/cli/bin/cli serve <locationId>       # foreground до Ctrl+C, печатает httpPort
+# во втором терминале, пока serve жив:
+curl -x http://127.0.0.1:<httpPort> https://api.ipify.org ; echo
+cli/build/install/cli/bin/cli stop                     # best-effort SIGTERM по pid-файлу
+```
+
+`serve` держит процесс в foreground, чтобы `ShutdownHook` не убивал `xray` раньше
+пользовательского `curl`; `check` — самодостаточный сценарий «старт → проверка IP →
+остановка» для CI/ручной проверки.
+
+**Acceptance M1:**
+
+- все unit-тесты зелёные; Python↔Kotlin векторы совпадают;
+- импорт рабочей ссылки даёт ≥1 локацию; запуск меняет egress IP; при выключенном
+  системном VPN; `stop` не оставляет процессов/файлов;
+- неизвестный маркер/decoy/AES-fail обрабатываются без падения и без потери кэша.
+
+**Gate:** отчёт + пауза.
+
+---
+
+## M2 — Музыка + mpv + тексты (вертикальный срез) — ВЫПОЛНЕН (ожидает подтверждения M3)
+
+**Цель:** поиск → выбор трека → воспроизведение через mpv через VPN → синхронный текст,
+UI отсутствует (CLI-демо).
+
+**Уточнения по итогам M1 (обязательны):** InnerTube-заголовки/`gl`/`hl`/`visitorData`,
+NewPipe-фоллбэк при `GL: RU` для MusicApi и полный каскад резолвера, единый прокси для
+NewPipe/LRCLIB, штатный `Broken pipe` в стримере, новые CLI-команды M2.4.
+
+**Результат M2 (2026-12-13):** 237 тестов (core-vpn 79, core-music 23, core-lyrics 43,
+core-audio 86, cli 4, остальные 2), 0 падений. Живая проверка: `search` через VPN,
+`lyrics` (синхронные строки LRCLIB) через VPN и через `--proxy`, `play` — mpv стартует,
+`time-pos` растёт, SIGINT останавливает всё без процессов/сокетов/временных файлов.
+Ограничение текущей среды: Google отдаёт `LOGIN_REQUIRED` player-запросам с
+VPN-датацентровых IP; каскад доходит до опционального `yt-dlp` (`tools/yt-dlp/`,
+gitignored), который и обеспечил воспроизведение. NewPipe-фоллбэк реализован и покрыт
+тестами, но в этой среде живого потока не дал. Также вне живого приёмочного среза M2:
+полный browse-маппинг альбомов/артистов/плейлистов (best-effort), YT Music-провайдер
+текстов (M4), адаптер `StreamCachePort` к диску (M3).
+
+### M2.1. `:core-lyrics` (TDD)
+
+1. `LrcParser`:
+   - обычный LRC: `[mm:ss.xx]`, несколько меток на строке, сортировка, CRLF, пустые строки;
+   - метаданные `[ar:]`, `[ti:]`, `[offset:]` (сдвиг применяется к стартам);
+   - enhanced/karaoke `<mm:ss.xx>`: слова, границы `endMs` из следующего слова/строки,
+     строка считается synced; смешанные форматы;
+   - невалидные строки игнорируются, но не ломают документ;
+   - `Lyrics.hasKaraoke`.
+2. `CascadingLyricsRepository`: LRCLIB → YT → local; провайдер упал → следующий; кэш.
+
+### M2.2. `:core-music` (TDD + интеграция)
+
+3. `StreamUrlCache`: TTL `expire−5min`, инвалидация, evict.
+4. `CascadingStreamResolver` на MockWebServer/фейках:
+   - ANDROID_VR успех → источник VR;
+   - VR 403/`signatureCipher` → ANDROID_MUSIC → IOS;
+   - все InnerTube упали → NewPipe (fake `StreamResolver`-адаптер);
+   - все упали → `AllStreamSourcesExhausted`;
+   - выбор `audio/webm` Opus 128–160 kbps vs AAC согласно качеству.
+5. `InnerTubeMusicApi`: маппинг search/suggestions/browse/next (JSON-фикстуры, без сети).
+6. `TrackPrefetcher`: порог 70 % и 20 с; повторный вызов не дублирует работу; при
+   инвалидации прокси кэш сброшен.
+
+### M2.3. `:core-audio` (TDD + интеграция)
+
+7. `PlaybackQueue` (TDD): next/prev на границах, repeat ONE/ALL, shuffle с
+   детерминированным seed, история, удаление текущего, пустая очередь.
+8. `MpvIpcClient` (unit на Mock UNIX-сокете): JSON-команды, события, version-aware `loadfile`.
+9. `LocalStreamServer`: Range-запросы (`bytes=a-b`, head, invalid range), атомарная запись
+   `.part`→rename, 403→перерезолв→продолжение с offset, отмена.
+10. `PlaybackController` recovery: EOF/403 до конца → seek на last-pos, не next; смена
+    локации во время трека.
+
+### M2.4. CLI-демо
+
+```bash
+CLI=cli/build/install/cli/bin/cli
+$CLI search "artist track" --location loc-1     # поиск (VPN поднимается внутри процесса)
+$CLI play <videoId> --location loc-1            # резолв → stream-сервер → mpv, затем чистый shutdown
+$CLI lyrics <videoId> --location loc-1          # синхронные строки по позиции
+
+# режимы маршрута (взаимоисключающие):
+#   --location <id>  поднять xray внутри процесса и погасить по выходу
+#   --direct         без VPN
+#   --proxy http://127.0.0.1:<port>  подключиться к уже запущенному `cli serve`
+```
+
+`search`/`play`/`lyrics` не зависят от `cli serve`, если задан `--location`/`--direct`;
+при `--proxy` переиспользуется внешний xray. По завершении mpv/xray/сокеты уничтожаются.
+
+**Acceptance M2:** при выключенном системном VPN трек играет через локацию; текст
+синхронизируется; префетч следующего трека не мешает UI/CLI; recovery при 403 сохраняет
+позицию.
+
+**Gate:** отчёт + пауза.
+
+---
+
+## M3 — Хранилище, каталог кэша, MPRIS
+
+### M3.1. `:core-storage` (TDD)
+
+1. `Database` + миграции: пустая БД → v1, повторный запуск идемпотентен, несовместимая
+   версия → понятная ошибка.
+2. `CacheManager`:
+   - LRU-вытеснение до лимита: удаляются только `pinned=false`, самые старые по
+     `lastAccessedAt`;
+   - pinned не удаляются никогда; `unpin` возвращает трек в LRU;
+   - `touch` обновляет `lastAccessedAt`;
+   - битые/отсутствующие файлы: запись остаётся/помечается, приложение не падает;
+   - `clearAutoCache` не трогает pinned; `clearTemporaryFiles` чистит `tmp/`.
+3. `CacheDirectoryProvider`: 
+   - недоступный корень → `CacheRootUnavailable`, БД не чистится;
+   - `MOVE_EXISTING` (прогресс, файлы на месте, пути относительны);
+   - `INDEX_EXISTING` (файлы уже в новой папке индексируются);
+   - `START_EMPTY`;
+   - ошибка копирования → `Failure`, старый корень сохраняется.
+4. `EncryptedSecretStore`: AES-256-GCM round-trip, wrong key → ошибка, файл `0600`,
+   master-key `0600`.
+5. `MusicLibraryRepository`: favorites/playlists/history/recordPlay.
+
+### M3.2. `:core-linux` (интеграция)
+
+6. MPRIS: регистрация сервиса, `Properties.Get/GetAll`, сигнал `PropertiesChanged`,
+   методы Play/Pause/Next/Previous/Seek/SetPosition/Volume; LoopStatus↔RepeatMode.
+7. `DirectoryPicker`: portal → kdialog/zenity → Swing fallback (тест доступности,
+   ручная проверка в KDE).
+
+### M3.3. Проверка
+
+```bash
+# скачать трек, выключить сеть, воспроизвести из выбранной папки
+cli download <videoId> && cli play <videoId>   # file:// путь, без VPN
+playerctl -p prismy status
+playerctl -p prismy metadata
+playerctl -p prismy play-pause
+```
+
+**Acceptance M3:** оффлайн-плейбек из выбранной папки; `playerctl` управляет; отключение
+диска не роняет приложение; миграция кэша работает во всех 3 режимах; секреты на диске
+зашифрованы.
+
+**Gate:** отчёт + пауза.
+
+---
+
+## M4 — Compose Desktop UI в стиле Prism
+
+**Цель:** полноценный UI, близкий к Prism; все срезы соединены.
+
+1. Тема/палитра: Dark/AMOLED/Light; извлечение доминирующих цветов обложки; анимированный
+   градиентный фон; `PrismyTheme`.
+2. Каркас: `NavigationRail` (Главная/Поиск/Библиотека/Оффлайн/Настройки), top bar с поиском
+   и VPN-пилюлей, mini player, `NavHost`.
+3. Экраны: Home (quick picks/недавнее), Search (suggestions/фильтры), Library (лайки,
+   плейлисты), Offline (pinned/загрузки), Album/Artist/Playlist, Now Playing (обложка +
+   очередь + текст с автоскроллом/karaoke/seek), Settings (VPN/Storage/Appearance/Audio),
+   Import VPN dialog (вставка из буфера, автодетект, ошибки UnknownMarker/Decoy).
+4. State holders + тесты (без Compose UI): загрузка/main-thread запрет, debounce поиска 120 мс.
+5. Упаковка: `:app-desktop:run`; ручной чек-лист UI.
+
+**Acceptance M4:** приложение запускается, поиск/воспроизведение/текст/очередь работают
+в UI; VPN-пилюля переключает локации; настройки меняют папку кэша; тема/палитра меняются
+от обложки; нет фризов UI (проверка глазами + логи).
+
+**Gate:** отчёт + пауза.
+
+---
+
+## M5 — Полировка, аудит, упаковка
+
+1. Автообновление подписки по `profile-update-interval` (фон, без UI-блокировки); ручное
+   «обновить»; истёкший UUID → `KeyExpired`, без вечного retry.
+2. Аудит логов: grep по ссылке/UUID/`encrypt-tag`/stream URL; отчёт «0 совпадений»;
+   проверка redaction-тестов.
+3. Обработка краевых случаев: диск отключён, xray отсутствует, geo-ассеты отсутствуют,
+   mpv старый, Wayland-порталы недоступны.
+4. Сборка `packageDistributionForCurrentOS` (AppImage/tar.gz/deb), проверка запуска
+   из пакета, иконка/desktop-файл, права файлов.
+5. Финальный прогон всех тестов + интеграционные сценарии; обновление docs.
+
+**Acceptance M5:** пакет устанавливается и запускается; критерии §14 SPEC выполнены;
+финальный отчёт.
+
+---
+
+## Сводка TDD-ядра по этапам
+
+| Ядро | Этап | Кол-во тест-кейсов (ориентир) |
+|---|---|---|
+| crypt5 + RSA + ChaCha20 + b64_flex | M1 | 15–20 (факт: 26 crypto-тестов) |
+| AES-128-GCM (key02, key11) | M1 | 6–8 |
+| LinkImporter/SubscriptionParser/Decoy | M1 | 15–20 |
+| ConfigNormalizer (ENTRY-SOCKS/forceProxyAll/degraded) | M1 | 15–20 |
+| XrayProcessManager/Pinger | M1 | 6–10 (интеграционные) |
+| LrcParser (plain + enhanced) | M2 | 12–16 |
+| StreamResolver-каскад + URL-кэш + префетч | M2 | 10–14 |
+| PlaybackQueue | M2 | 10–14 |
+| LocalStreamServer (Range/atomic/recovery) | M2 | 8–12 |
+| CacheManager LRU/Pinned/Migration | M3 | 15–20 |
+| EncryptedSecretStore | M3 | 5–8 |
+| MPRIS | M3 | интеграционные, playerctl |
+
+## Риски
+
+| Риск | Митигация |
+|---|---|
+| YouTube anti-bot меняет требования к InnerTube | каскад (InnerTube→NewPipe→yt-dlp), cookies.txt, изоляция резолвера |
+| Неполный keyring (v1: 2 ключа) | явная ошибка UnknownMarker, расширение ресурса |
+| Сложные провайдерские цепочки | degraded fallback, тесты на синтетической структуре |
+| Нет `xray`/`mpv`/geo-ассетов в системе | ранние проверки и понятные ошибки, инструкции |
+| Wayland-порталы/выбор папки | fallback kdialog/zenity/Swing + ручной путь |
+| Лимит диска 4.1 ГБ на `/` (кэш Gradle вынесен на `/mnt/windisk`) | `GRADLE_USER_HOME` вне системного раздела |

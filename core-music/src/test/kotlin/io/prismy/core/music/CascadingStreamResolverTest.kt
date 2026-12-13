@@ -1,0 +1,108 @@
+package io.prismy.core.music
+
+import io.prismy.core.music.newpipe.NewPipeGateway
+import kotlinx.coroutines.test.runTest
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class CascadingStreamResolverTest {
+    private val clock = Clock.fixed(Instant.parse("2026-12-13T12:00:00Z"), ZoneOffset.UTC)
+
+    private fun stream(videoId: String, source: StreamSource) = ResolvedStream(
+        videoId = videoId,
+        url = "https://media.invalid/$videoId",
+        expiresAt = clock.instant().plusSeconds(3600),
+        mimeType = "audio/webm",
+        codec = "opus",
+        bitrateKbps = 128,
+        contentLengthBytes = 100,
+        itag = 251,
+        source = source,
+    )
+
+    @Test
+    fun `uses newpipe when innertube returns nothing`() = runTest {
+        val newPipe = FakeNewPipe(resolved = stream("vid1", StreamSource.NEWPIPE))
+        val resolver = CascadingStreamResolver(
+            innerTube = { _, _ -> null },
+            newPipe = newPipe,
+            clock = clock,
+        )
+
+        val result = resolver.resolve("vid1", AudioQuality.STANDARD)
+
+        assertEquals(StreamSource.NEWPIPE, result.source)
+        assertEquals(1, newPipe.resolveCalls)
+    }
+
+    @Test
+    fun `caches resolved stream and does not hit providers again`() = runTest {
+        var innerTubeCalls = 0
+        val resolver = CascadingStreamResolver(
+            innerTube = { _, _ ->
+                innerTubeCalls++
+                stream("vid1", StreamSource.INNERTUBE_ANDROID_VR)
+            },
+            cache = InMemoryStreamUrlCache(clock),
+            clock = clock,
+        )
+
+        resolver.resolve("vid1", AudioQuality.STANDARD)
+        resolver.resolve("vid1", AudioQuality.STANDARD)
+
+        assertEquals(1, innerTubeCalls)
+    }
+
+    @Test
+    fun `external source is used after newpipe`() = runTest {
+        val external = ExternalAudioSource { videoId, _ -> stream(videoId, StreamSource.YTDLP) }
+        val resolver = CascadingStreamResolver(
+            innerTube = { _, _ -> null },
+            newPipe = FakeNewPipe(resolved = null),
+            external = external,
+            cache = InMemoryStreamUrlCache(clock),
+            clock = clock,
+        )
+
+        val result = resolver.resolve("vid1", AudioQuality.STANDARD)
+
+        assertEquals(StreamSource.YTDLP, result.source)
+    }
+
+    @Test
+    fun `all sources failing reports attempt labels without urls`() = runTest {
+        val resolver = CascadingStreamResolver(
+            innerTube = { _, _ -> throw MusicError.LoginRequired() },
+            newPipe = FakeNewPipe(resolved = null),
+            clock = clock,
+        )
+
+        val error = assertFailsWith<MusicError.AllStreamSourcesExhausted> {
+            resolver.resolve("vid1", AudioQuality.STANDARD)
+        }
+
+        assertTrue(error.attempts.any { it.startsWith("innertube") })
+        assertTrue(error.attempts.any { it.startsWith("newpipe") })
+        assertTrue(error.attempts.none { it.contains("https://") })
+    }
+
+    private class FakeNewPipe(private val resolved: ResolvedStream?) : NewPipeGateway {
+        var resolveCalls = 0
+
+        override suspend fun search(query: String, filter: SearchFilter, limit: Int): List<Track> = emptyList()
+
+        override suspend fun suggestions(query: String): List<String> = emptyList()
+
+        override suspend fun track(videoId: String): Track? = null
+
+        override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream? {
+            resolveCalls++
+            return resolved
+        }
+    }
+}
