@@ -18,4 +18,10 @@ class DefaultMusicRepository(
     override suspend fun playlist(playlistId: String): PlaylistPage = api.playlist(playlistId)
 
     override suspend fun radio(videoId: String): List<Track> = api.radio(videoId)
+
+    override suspend fun likedTracks(): List<Track> = api.likedTracks()
+
+    override suspend fun userPlaylists(): List<Playlist> = api.userPlaylists()
+
+    override suspend fun setLiked(videoId: String, liked: Boolean): Boolean = api.setLiked(videoId, liked)
 }

@@ -52,6 +52,10 @@ private suspend fun runCli(args: List<String>): Int {
             "cache-stats" -> cacheStatsCommand()
             "cache-dir" -> cacheDirCommand(args.drop(1))
             "cache-clear" -> cacheClearCommand(args.drop(1))
+            "auth" -> authCommand(args.drop(1), service)
+            "home" -> homeCommand(args.drop(1), service)
+            "library" -> libraryCommand(args.drop(1), service)
+            "like" -> likeCommand(args.drop(1), service)
             "serve" -> serveCommand(args.drop(1), service, endpointHolder, paths)
             "check" -> checkCommand(args.drop(1), service, endpointHolder)
             "stop" -> stopCommand(paths)
@@ -342,6 +346,12 @@ private fun printHelp() {
           cache-stats                                cache usage summary
           cache-dir <path> [--mode move|index|empty] change/migrate cache directory
           cache-clear <auto|tmp>                     clear automatic cache / temporary files
+          auth import --file <cookies.txt> | --cookie-file <header.txt>  import YouTube Music cookies
+          auth status                               show account status (redacted)
+          auth logout                               remove stored cookies
+          home [route flags]                        personal YouTube Music home
+          library [route flags]                     account liked tracks and playlists
+          like <videoId> [--off] [route flags]      like/unlike with local favorites sync
           check <locationId>                         start xray, check egress IP, stop
           serve <locationId>                         run xray in foreground (Ctrl+C to stop)
           stop                                       stop a foreground serve process

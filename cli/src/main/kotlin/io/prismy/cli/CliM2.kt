@@ -11,6 +11,8 @@ import io.prismy.core.lyrics.LocalLrcProvider
 import io.prismy.core.lyrics.Lyrics
 import io.prismy.core.lyrics.LyricsQuery
 import io.prismy.core.lyrics.LrclibProvider
+import io.prismy.core.lyrics.YouTubeMusicLyricsProvider
+import io.prismy.core.lyrics.YouTubeMusicLyricsTransport
 import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.CascadingStreamResolver
 import io.prismy.core.music.DefaultMusicRepository
@@ -22,11 +24,17 @@ import io.prismy.core.music.SearchFilter
 import io.prismy.core.music.ResolvedStream
 import io.prismy.core.music.StreamResolver
 import io.prismy.core.music.Track
+import kotlinx.serialization.json.put
 import io.prismy.core.music.innertube.InnerTubeBootstrap
 import io.prismy.core.music.innertube.InnerTubeHttp
 import io.prismy.core.music.innertube.InnerTubeMusicApi
 import io.prismy.core.music.innertube.InnerTubePlayerSource
 import io.prismy.core.music.innertube.MusicClientSettings
+import io.prismy.core.music.auth.GoogleAuthProvider
+import io.prismy.core.music.auth.InnerTubeAuthInterceptor
+import io.prismy.core.music.innertube.SignedInPlayerSource
+import io.prismy.core.music.innertube.VisionOsClient
+import io.prismy.core.music.innertube.VisionOsStreamSource
 import io.prismy.core.music.newpipe.NewPipeExtractorGateway
 import io.prismy.core.music.ytdlp.YtDlpSource
 import io.prismy.core.vpn.ProxyEndpoint
@@ -150,21 +158,32 @@ internal class MusicStack(
     val api: MusicApi,
     val resolver: StreamResolver,
     val httpClient: OkHttpClient,
+    val innerTubeHttp: InnerTubeHttp,
 )
 
 internal fun buildMusicStack(
     provider: ProxyEndpointProvider,
     settings: MusicClientSettings = MusicClientSettings(),
+    account: GoogleAuthProvider? = null,
 ): MusicStack {
-    val client = HttpClientFactory.create(provider, 10_000, 20_000)
+    val baseClient = HttpClientFactory.create(provider, 10_000, 20_000)
+    val client = if (account == null) {
+        baseClient
+    } else {
+        baseClient.newBuilder().addInterceptor(InnerTubeAuthInterceptor(account)).build()
+    }
     val bootstrap = InnerTubeBootstrap(client, settings)
-    val http = InnerTubeHttp(client, bootstrap, settings)
+    val http = InnerTubeHttp(client, bootstrap, settings, account)
     val newPipe = NewPipeExtractorGateway(client, settings)
-    val api = InnerTubeMusicApi(http, newPipe)
+    val api = InnerTubeMusicApi(http, newPipe, account)
     val resolver = CascadingStreamResolver(
+        visionOs = VisionOsStreamSource(VisionOsClient(client, settings)),
+        account = SignedInPlayerSource(http, account),
         innerTube = InnerTubePlayerSource(http),
         newPipe = newPipe,
-        external = YtDlpSource.locate()?.let { binary -> YtDlpSource(binary, provider) },
+        external = YtDlpSource.locate()?.let { binary ->
+            YtDlpSource(binary, provider, cookieProvider = { account?.cookieHeader() })
+        },
         cache = InMemoryStreamUrlCache(),
     )
     return MusicStack(
@@ -172,6 +191,7 @@ internal fun buildMusicStack(
         api = api,
         resolver = resolver,
         httpClient = client,
+        innerTubeHttp = http,
     )
 }
 
@@ -190,8 +210,9 @@ internal suspend fun searchCommand(arguments: List<String>, service: Subscriptio
         System.err.println("Usage: cli search <query> [--location <id> | --direct | --proxy <url>]")
         return 2
     }
+    val account = loadAccount(CliPaths.default())
     return withRoute(service, options) { provider ->
-        val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options))
+        val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options), account)
         val result = stack.repository.search(query, SearchFilter.SONGS)
         if (result.tracks.isEmpty()) {
             System.err.println("No tracks found for: $query")
@@ -215,8 +236,9 @@ internal suspend fun lyricsCommand(arguments: List<String>, service: Subscriptio
         System.err.println("Usage: cli lyrics <videoId> [route flags]")
         return 2
     }
+    val account = loadAccount(CliPaths.default())
     return withRoute(service, options) { provider ->
-        val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options))
+        val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options), account)
         val track = stack.api.track(videoId)
         if (track == null) {
             System.err.println("Track metadata is not available for $videoId")
@@ -225,6 +247,7 @@ internal suspend fun lyricsCommand(arguments: List<String>, service: Subscriptio
         val repository = CascadingLyricsRepository(
             providers = listOf(
                 LrclibProvider(stack.httpClient),
+                YouTubeMusicLyricsProvider(InnerTubeLyricsTransport(stack.innerTubeHttp)),
                 LocalLrcProvider(defaultLyricsDirectory()),
             ),
         )
@@ -304,13 +327,14 @@ internal suspend fun playCommand(arguments: List<String>, service: SubscriptionS
                 artUrl = coverFileUrl(storage.cacheRoot(), cached.coverRelativePath),
             )
         }
+        val account = loadAccount(paths)
         withRoute(service, options) { provider ->
-            val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options))
+            val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options), account)
             val track = stack.api.track(videoId)
                 ?: Track(videoId = videoId, title = videoId, artists = emptyList())
             playWithMpris(
                 track = track,
-                resolver = stack.resolver,
+                resolver = InstrumentedStreamResolver(stack.resolver),
                 client = stack.httpClient,
                 cache = storage.cachePort { track },
                 workingDirectory = storage.cacheRoot().resolve("tmp"),
@@ -324,6 +348,152 @@ internal suspend fun playCommand(arguments: List<String>, service: SubscriptionS
 private val OFFLINE_RESOLVER = object : StreamResolver {
     override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream =
         throw MusicError.NotFound(videoId)
+}
+
+internal class InnerTubeLyricsTransport(
+    private val http: InnerTubeHttp,
+) : YouTubeMusicLyricsTransport {
+    override suspend fun next(videoId: String): kotlinx.serialization.json.JsonObject =
+        http.webPost(
+            "next",
+            kotlinx.serialization.json.buildJsonObject {
+                put("videoId", videoId)
+                put("isAudioOnly", true)
+            },
+        )
+
+    override suspend fun browse(
+        browseId: String,
+        params: String?,
+    ): kotlinx.serialization.json.JsonObject = http.webPost(
+        "browse",
+        kotlinx.serialization.json.buildJsonObject {
+            put("browseId", browseId)
+            params?.let { put("params", it) }
+        },
+    )
+
+    override suspend fun syncedBrowse(browseId: String): kotlinx.serialization.json.JsonObject? =
+        runCatching {
+            http.androidMusicPost(
+                "browse",
+                kotlinx.serialization.json.buildJsonObject { put("browseId", browseId) },
+            )
+        }.getOrNull()
+}
+
+internal suspend fun likeCommand(arguments: List<String>, service: SubscriptionService): Int {
+    val unlike = arguments.contains("--off")
+    val filtered = arguments.filterNot { it == "--off" || it == "--on" }
+    val options = try {
+        parseM2Options(filtered)
+    } catch (error: IllegalArgumentException) {
+        System.err.println(error.message)
+        return 2
+    }
+    val videoId = options.positional.firstOrNull()
+    if (videoId.isNullOrBlank()) {
+        System.err.println("Usage: cli like <videoId> [--off] [route flags]")
+        return 2
+    }
+    val paths = CliPaths.default()
+    val account = loadAccount(paths)
+    if (account.status() !is io.prismy.core.music.auth.GoogleAccountStatus.Authenticated) {
+        System.err.println("Connect a YouTube Music account to change likes")
+        return 1
+    }
+    return withRoute(service, options) { provider ->
+        val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options), account)
+        val changed = stack.api.setLiked(videoId, !unlike)
+        if (!changed) {
+            System.err.println("YouTube Music did not accept the like change")
+            return@withRoute 1
+        }
+        val track = stack.api.track(videoId)
+        if (track != null) {
+            CliStorage(paths).use { storage -> storage.library.setFavorite(track, !unlike) }
+        }
+        println(if (unlike) "Unliked $videoId in YouTube Music and locally" else "Liked $videoId in YouTube Music and locally")
+        0
+    }
+}
+
+internal suspend fun homeCommand(arguments: List<String>, service: SubscriptionService): Int {
+    val options = try {
+        parseM2Options(arguments)
+    } catch (error: IllegalArgumentException) {
+        System.err.println(error.message)
+        return 2
+    }
+    val account = loadAccount(CliPaths.default())
+    println("Account: ${describeStatus(account.status())}")
+    return withRoute(service, options) { provider ->
+        val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options), account)
+        val sections = stack.api.home()
+        if (sections.isEmpty()) {
+            System.err.println("Home is empty (account may be required or YouTube refused the request)")
+            1
+        } else {
+            sections.take(8).forEach { section ->
+                println("== ${section.title}")
+                section.items.take(options.limit).forEach { item ->
+                    when (item) {
+                        is io.prismy.core.music.MediaItem.Song -> printTrack(item.track)
+                        is io.prismy.core.music.MediaItem.PlaylistRef -> println("${item.playlist.id}  [playlist]  ${item.playlist.title}")
+                        is io.prismy.core.music.MediaItem.AlbumRef -> println("${item.album.id}  [album]  ${item.album.title}")
+                        is io.prismy.core.music.MediaItem.ArtistRef -> println("${item.artist.id}  [artist]  ${item.artist.name}")
+                    }
+                }
+            }
+            0
+        }
+    }
+}
+
+internal suspend fun libraryCommand(arguments: List<String>, service: SubscriptionService): Int {
+    val options = try {
+        parseM2Options(arguments)
+    } catch (error: IllegalArgumentException) {
+        System.err.println(error.message)
+        return 2
+    }
+    val account = loadAccount(CliPaths.default())
+    val status = account.status()
+    println("Account: ${describeStatus(status)}")
+    if (status !is io.prismy.core.music.auth.GoogleAccountStatus.Authenticated) {
+        System.err.println("Connect a YouTube Music account to read the account library")
+        return 1
+    }
+    return withRoute(service, options) { provider ->
+        val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options), account)
+        val liked = stack.api.likedTracks()
+        val playlists = stack.api.userPlaylists()
+        println("Liked tracks: ${liked.size}")
+        liked.take(options.limit).forEach(::printTrack)
+        println("Account playlists: ${playlists.size}")
+        playlists.take(options.limit).forEach { playlist ->
+            println("${playlist.id}  ${playlist.title}")
+        }
+        0
+    }
+}
+
+internal class InstrumentedStreamResolver(
+    private val delegate: StreamResolver,
+) : StreamResolver {
+    override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
+        val started = System.nanoTime()
+        return try {
+            delegate.resolve(videoId, quality).also { stream ->
+                val millis = (System.nanoTime() - started) / 1_000_000
+                System.err.println("Stream source: ${stream.source} (${millis} ms)")
+            }
+        } catch (error: Exception) {
+            val millis = (System.nanoTime() - started) / 1_000_000
+            System.err.println("Stream resolution failed after ${millis} ms: ${error::class.simpleName}")
+            throw error
+        }
+    }
 }
 
 internal fun printTrack(track: Track) {

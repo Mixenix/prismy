@@ -74,6 +74,31 @@ class YtDlpSourceTest {
     }
 
     @Test
+    fun `passes cookies through a temporary file and deletes it`() = runTest {
+        val argsFile = directory.resolve("cookie-args.txt")
+        val binary = script(
+            "printf '%s\\n' \"\$@\" > '${argsFile}'\n" +
+                "printf 'https://media.invalid/audio?expire=2000000000\\twebm\\t128\\n'",
+        )
+        val source = YtDlpSource(
+            binary,
+            provider,
+            clock,
+            timeoutMs = 5_000,
+            cookieProvider = { "SAPISID=synthetic-secret; SID=synthetic-sid" },
+        )
+
+        val stream = requireNotNull(source.resolve("vid00000001", AudioQuality.STANDARD))
+
+        assertEquals(StreamSource.YTDLP, stream.source)
+        val args = Files.readAllLines(argsFile)
+        val cookieIndex = args.indexOf("--cookies")
+        assertTrue(cookieIndex >= 0)
+        val cookieFile = Path.of(args[cookieIndex + 1])
+        assertFalse(Files.exists(cookieFile))
+    }
+
+    @Test
     fun `non zero exit returns null`() = runTest {
         val binary = script("exit 3")
         val source = YtDlpSource(binary, provider, clock, timeoutMs = 5_000)

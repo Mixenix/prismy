@@ -1,6 +1,6 @@
 # Prismy — архитектура (M0)
 
-Статус: **M0–M3 реализованы**. Дополняет `docs/SPEC.md`; решения ниже обязательны для M1–M5,
+Статус: **M0–M4a приняты**. Дополняет `docs/SPEC.md`; решения ниже обязательны для M1–M5,
 изменения оформляются как ADR в §16.
 
 ## 1. Принципы
@@ -85,8 +85,11 @@ in-memory заглушка, в M3 — адаптер к `CacheManager`, кото
 | `MusicLibraryRepository` / `OfflineDownloadManager` | core-storage | `SqliteMusicLibraryRepository` / `OfflineDownloadManager` (M4) |
 | `SettingsStore` / `SecretStore` | core-storage | `EncryptedSecretStore` + SQLite settings |
 | `MprisService` / `DirectoryPicker` / `SystemTrayService` | core-linux | dbus-java / portal / kdialog-zenity |
-| `GoogleAccountStore` (M4) | core-music | cookies + `SAPISIDHASH` через `SecretStore` |
+| `GoogleAccountStore` (M4a) | core-storage | cookies + `SAPISIDHASH` через `SecretStore` (layer: storage зависит от music) |
 | `SecretStore` | core-storage | `EncryptedSecretStore` (AES-256-GCM, `0600`) |
+| `InnerTubeStreamSource` (visionOS/account) | core-music | `VisionOsStreamSource` / `SignedInPlayerSource` |
+| `YouTubeMusicLyricsTransport` | core-lyrics | `InnerTubeLyricsTransport` в composition root |
+| `OfflineDownloadManager` | core-storage | `DefaultOfflineDownloadManager` + CLI `OfflineContentSource` |
 
 ## 4. Composition root и жизненный цикл
 
@@ -182,6 +185,24 @@ playNow(track)
   `StreamResolver.invalidate` → `server.retarget(videoId)` → `player.seekTo(lastPos)`.
 - `mpv` версия: `loadfile` args различаются до/после 0.38 — `MpvVersion` проверяется при
   старте, команды формируются version-aware.
+
+## 7a. Reference Prism — перенесённые механики
+
+`reference/prism` (Android) изучен как источник сетевой/доменной логики; Android-зависимости
+(WebView, Room, Hilt, Media3, ExoPlayer) не переносятся. Всё ходит через наш единый
+проксируемый `OkHttpClient`.
+
+| Механика Prism | Перенос в Prismy |
+|---|---|
+| `visionOS` player (visitor_id, client 101, ~0.2 s, прямые URL) | `VisionOsClient`/`VisionOsStreamSource`, первый шаг резолвера |
+| `DATASYNC_ID`/brand `onBehalfOfUser`, `X-Goog-PageId` | поля сессии + `InnerTubeAuthInterceptor` + контекст `WEB_REMIX` |
+| аккаунтные клиенты `TV_SAMSUNG→WEB_EMBEDDED→TV_OLD→TV→WEB_REMIX` | `ClientProfiles.signedInOrder` + `SignedInPlayerSource` |
+| `account/account_menu` | `GoogleAccountInfoFetcher`, имя/email аккаунта |
+| `sessionInfo` VISITOR/DATASYNC | `GoogleSessionInfoFetcher` |
+| `next`: вкладка `MPLY`, `timedLyricsData` (Android Music) | `YouTubeMusicLyricsProvider` + `InnerTubeLyricsTransport.syncedBrowse` |
+| `VLLM` liked songs, `FEmusic_liked_playlists` | `likedTracks()`/`userPlaylists()`, `browse`/`next` |
+| `like/like`/`like/removelike` | `MusicApi.setLiked`, локальные favorites в composition root |
+| `PlayerJsSolver` (JS-дешифровка cipher/n) | **не перенесён** (нет JS-движка): такие ответы пропускаются, каскад идёт дальше |
 
 ## 8. Хранилище
 

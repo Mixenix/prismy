@@ -25,6 +25,7 @@ import kotlinx.serialization.json.put
 class InnerTubeMusicApi(
     private val http: InnerTubeHttp,
     private val fallback: NewPipeGateway? = null,
+    private val authProvider: io.prismy.core.music.auth.GoogleAuthProvider? = null,
 ) : MusicApi {
 
     override suspend fun search(query: String, filter: SearchFilter): SearchResult {
@@ -85,7 +86,13 @@ class InnerTubeMusicApi(
     }
 
     override suspend fun playlist(playlistId: String): PlaylistPage {
-        val root = browse(playlistId)
+        val browseId = when {
+            playlistId.startsWith("VL") -> playlistId
+            playlistId.startsWith("FEmusic") -> playlistId
+            playlistId.startsWith("MPRE") -> playlistId
+            else -> "VL$playlistId"
+        }
+        val root = browse(browseId)
         val title = headerTitle(root) ?: throw MusicError.NotFound(playlistId)
         val tracks = InnerTubeParsing.parseSearchTracks(root)
         return PlaylistPage(
@@ -113,6 +120,44 @@ class InnerTubeMusicApi(
         return fromOEmbed ?: fallback?.track(videoId)
     }
 
+    override suspend fun likedTracks(): List<Track> {
+        if (authProvider?.status() !is io.prismy.core.music.auth.GoogleAccountStatus.Authenticated) {
+            return emptyList()
+        }
+        return try {
+            val liked = browseAll("VLLM", 600, InnerTubeParsing::parseSearchTracks)
+            if (liked.isNotEmpty()) liked else browseAll("FEmusic_liked_videos", 600, InnerTubeParsing::parseSearchTracks)
+        } catch (_: MusicError) {
+            emptyList()
+        }
+    }
+
+    override suspend fun userPlaylists(): List<Playlist> {
+        if (authProvider?.status() !is io.prismy.core.music.auth.GoogleAccountStatus.Authenticated) {
+            return emptyList()
+        }
+        return try {
+            browseAll("FEmusic_liked_playlists", 20, InnerTubeParsing::parsePlaylists)
+        } catch (_: MusicError) {
+            emptyList()
+        }
+    }
+
+    override suspend fun setLiked(videoId: String, liked: Boolean): Boolean {
+        if (authProvider?.status() !is io.prismy.core.music.auth.GoogleAccountStatus.Authenticated) {
+            return false
+        }
+        return try {
+            http.webPost(
+                if (liked) "like/like" else "like/removelike",
+                buildJsonObject { put("target", buildJsonObject { put("videoId", videoId) }) },
+            )
+            true
+        } catch (_: MusicError) {
+            false
+        }
+    }
+
     override suspend fun radio(videoId: String): List<Track> = try {
         val root = http.webPost(
             "next",
@@ -126,6 +171,24 @@ class InnerTubeMusicApi(
         emptyList()
     }
 
+    private suspend fun <T> browseAll(
+        browseId: String,
+        limit: Int,
+        parse: (JsonObject) -> List<T>,
+    ): List<T> {
+        val result = mutableListOf<T>()
+        var root = browse(browseId)
+        var pages = 0
+        while (pages < 25) {
+            result += parse(root)
+            val token = InnerTubeParsing.continuationToken(root) ?: break
+            if (result.size >= limit) break
+            root = http.webPost("browse", buildJsonObject { put("continuation", token) })
+            pages++
+        }
+        return result.take(limit)
+    }
+
     private suspend fun browseHome(): List<HomeSection> = try {
         val root = http.webPost("browse", buildJsonObject { put("browseId", "FEmusic_home") })
         InnerTubeParsing.parseHomeSections(root)
@@ -136,17 +199,36 @@ class InnerTubeMusicApi(
     private suspend fun browse(browseId: String): JsonObject =
         http.webPost("browse", buildJsonObject { put("browseId", browseId) })
 
-    private fun headerTitle(root: JsonObject): String? =
-        root.collectNamedObjects("musicResponsiveHeaderRenderer").firstOrNull()
+    private fun headerTitle(root: JsonObject): String? {
+        val keys = listOf(
+            "musicResponsiveHeaderRenderer",
+            "musicImmersiveHeaderRenderer",
+            "musicVisualHeaderRenderer",
+            "musicDetailHeaderRenderer",
+            "musicEditablePlaylistDetailHeaderRenderer",
+        )
+        keys.forEach { key ->
+            root.collectNamedObjects(key).firstOrNull()
+                ?.obj("title")?.runsText()?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        return root.collectNamedObjects("musicResponsiveHeaderRenderer").firstOrNull()
             ?.obj("title")?.runsText()
-            ?: root.collectNamedObjects("musicDetailHeaderRenderer").firstOrNull()
-                ?.obj("title")?.runsText()
+    }
 
     private fun headerThumbnail(root: JsonObject): String? {
-        val header = root.collectNamedObjects("musicResponsiveHeaderRenderer").firstOrNull()
-            ?: root.collectNamedObjects("musicDetailHeaderRenderer").firstOrNull()
-            ?: root
-        return InnerTubeParsing.lastThumbnail(header)
+        val keys = listOf(
+            "musicResponsiveHeaderRenderer",
+            "musicImmersiveHeaderRenderer",
+            "musicVisualHeaderRenderer",
+            "musicDetailHeaderRenderer",
+            "musicEditablePlaylistDetailHeaderRenderer",
+        )
+        keys.forEach { key ->
+            val header = root.collectNamedObjects(key).firstOrNull()
+            InnerTubeParsing.lastThumbnail(header ?: return@forEach)?.let { return it }
+        }
+        return InnerTubeParsing.lastThumbnail(root)
     }
 
     private suspend fun fallbackSearch(query: String, filter: SearchFilter): List<Track>? =

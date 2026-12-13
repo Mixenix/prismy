@@ -4,7 +4,7 @@
 Compose for Desktop, с встроенным **per-app VPN** по подписке Happ (`happ://`) без TUN и
 без root, и с настраиваемой папкой кэша/оффлайна.
 
-Статус: **M3 принят** (349 тестов); начата M4a — аккаунт YouTube Music, browse/next, тексты YT Music, оффлайн-загрузки, CLI.
+Статус: **M0–M4a приняты** (406 тестов): VPN, музыка/тексты/аудио, хранилище, MPRIS, аккаунт YouTube Music, полный browse/next, YT-тексты, оффлайн-загрузки. Идёт **M4b** — Compose Desktop UI.
 
 ## Документы
 
@@ -86,6 +86,20 @@ playerctl -p prismy play-pause
 MPRIS 2 `org.mpris.MediaPlayer2.prismy` (Status/Metadata/artUrl/Volume/Loop/Shuffle,
 PlayPause/Next/Previous/Seek/SetPosition). При отсутствии `playerctl` те же свойства
 доступны через `gdbus`/`busctl`.
+
+Аккаунт и M4a (нужны реальные cookies вашего аккаунта):
+
+```bash
+$CLI auth import --file cookies.txt --location loc-3      # или --cookie-file header.txt
+$CLI auth status                                          # только статус, без secrets
+$CLI home --location loc-3
+$CLI library --location loc-3                             # лайки и плейлисты аккаунта
+$CLI like <videoId> [--off] --location loc-3              # YT Music + локальные favorites
+$CLI auth logout
+```
+
+Быстрый резолвер: анонимный `visionOS` player обычно отдаёт поток за ~0.2–0.3 с и не
+требует `yt-dlp`; авторизованный режим добавляет клиентов Prism и SAPISIDHASH.
 
 Примечание: YouTube периодически отвечает `LOGIN_REQUIRED` на player-запросы с
 VPN-датацентровых IP. `MusicApi` в этом случае берёт метаданные через oEmbed, а

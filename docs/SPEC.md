@@ -1,6 +1,6 @@
 # Prismy — техническая спецификация
 
-Статус: **M0–M3 реализованы**. Версия: `0.5`. Дата: 2026-12-13.
+Статус: **M0–M4a приняты**. Версия: `0.6`. Дата: 2026-12-13.
 Платформа: Linux (приоритет Arch Linux, Wayland/KDE, PipeWire), JVM 21, Compose for Desktop.
 Приложение: **Prismy**, bundle id `io.prismy.desktop`.
 
@@ -157,6 +157,10 @@ Prism (форк Yigder): мгновенный поиск, быстрый ста�
   аккаунтным данным YT Music; обход `LOGIN_REQUIRED` для player-запросов на VPN-нодах.
 - **FR-ACC-3** Авторизация Linux Desktop **без встроенного Chromium/JCEF**: импорт строки
   `Cookie` или файла `cookies.txt` (формат Netscape) от `music.youtube.com`.
+- **FR-ACC-3a** При импорте дополнительно читаются `VISITOR_DATA` и `DATASYNC_ID` с
+  `music.youtube.com` (reference Prism `sessionInfo`); `DATASYNC_ID` вида «brand||user»
+  включает делегирование `context.user.onBehalfOfUser` и `X-Goog-PageId`; имя/email
+  аккаунта — из `account/account_menu` (`activeAccountHeaderRenderer`) best-effort.
 - **FR-ACC-4** Из cookies извлекаются `SAPISID`/`__Secure-3PAPISID`; для InnerTube
   генерируется стандартный заголовок
   `Authorization: SAPISIDHASH <unix_ts>_<sha1("<ts> <SAPISID> <origin>")>`;
@@ -173,6 +177,22 @@ Prism (форк Yigder): мгновенный поиск, быстрый ста�
   хранятся **только** в `EncryptedSecretStore` (AES-256-GCM, файлы `0600`), имеют
   redacted `toString()` и никогда не попадают в логи, исключения, crash-репорты, UI-события
   и тестовые фикстуры.
+
+### 3.2.2. Резолвер потоков по мотивам reference Prism
+
+- **FR-STR-7** Анонимный быстрый путь: один `player`-запрос как клиент `VISIONOS`
+  (visitor id через `visitor_id`, заголовок `X-Goog-Api-Format-Version: 2`,
+  client name `101`); принимаются только ответы с прямыми URL без `signatureCipher`/`n`;
+  при bot-check (visitor обновляется один раз) шаг пропускается.
+- **FR-STR-8** Авторизованный режим: клиенты в порядке reference —
+  `TVHTML5` (Samsung TV), `WEB_EMBEDDED_PLAYER`, старый `TVHTML5`, новый `TVHTML5`,
+  `WEB_REMIX`; cookies + `SAPISIDHASH` + `X-Goog-AuthUser`; только прямые URL
+  (без player-JS-дешифровки), иначе следующий клиент/каскад.
+- **FR-STR-9** Дальше — существующие InnerTube-профили, NewPipe, `yt-dlp`; причины
+  отказов логируются только источником и классом ошибки/статусом playability.
+- **FR-STR-10** Внутри `WEB_REMIX` контекст содержит `visitorData` и, для brand-аккаунта,
+  `user.onBehalfOfUser` из `DATASYNC_ID` («brand||user»); заголовок `X-Goog-PageId`
+  используется для действий аккаунта, как в reference.
 
 ### 3.3. Воспроизведение (модуль `:core-audio`)
 
@@ -222,11 +242,11 @@ Prism (форк Yigder): мгновенный поиск, быстрый ста�
 
 ### 3.5. Тексты (модуль `:core-lyrics`)
 
-- **FR-LYR-1** Каскад: LRCLIB (`/api/get`, `/api/search`) → локальный
-  `lyrics/<videoId>.lrc` в папке кэша. Провайдер YouTube Music timed/plain lyrics
-  вынесен в M4 (осознанное ограничение M2: LRCLIB покрывает синхронные тексты, локальный
-  кэш — офлайн). Все сетевые вызовы — через единый проксируемый `OkHttpClient`
-  (FR-MUS-9).
+- **FR-LYR-1** Каскад: LRCLIB (`/api/get`, `/api/search`) → YouTube Music lyrics
+  (`next` → вкладка Lyrics с `browseId`, начинающимся на `MPLY`; plain-текст из
+  `musicDescriptionShelfRenderer`; синхронный — только `ANDROID_MUSIC`-browse с
+  `timedLyricsData`) → локальный `lyrics/<videoId>.lrc`. Все сетевые вызовы — через
+  единый проксируемый `OkHttpClient` (FR-MUS-9).
 - **FR-LYR-2** `LrcParser`: обычный LRC (`[mm:ss.xx]`, несколько меток на строку,
   метаданные `[ar:]`, `[ti:]`, `[offset:]`, сортировка, CRLF) и enhanced/karaoke
   (`<mm:ss.xx>` на словах, объединение в `LyricsLine.words`).

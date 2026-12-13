@@ -18,6 +18,12 @@ interface MusicApi {
     suspend fun track(videoId: String): Track?
 
     suspend fun radio(videoId: String): List<Track>
+
+    suspend fun likedTracks(): List<Track> = emptyList()
+
+    suspend fun userPlaylists(): List<Playlist> = emptyList()
+
+    suspend fun setLiked(videoId: String, liked: Boolean): Boolean = false
 }
 
 interface MusicRepository {
@@ -34,6 +40,12 @@ interface MusicRepository {
     suspend fun playlist(playlistId: String): PlaylistPage
 
     suspend fun radio(videoId: String): List<Track>
+
+    suspend fun likedTracks(): List<Track> = emptyList()
+
+    suspend fun userPlaylists(): List<Playlist> = emptyList()
+
+    suspend fun setLiked(videoId: String, liked: Boolean): Boolean = false
 }
 
 interface StreamResolver {

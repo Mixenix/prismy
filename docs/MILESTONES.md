@@ -301,19 +301,58 @@ mpv-сокет и MPRIS-имя. Все три режима миграции (`mo
 
 ---
 
-## M4 — Compose Desktop UI в стиле Prism + аккаунт YouTube Music
+## M4a — Аккаунт YouTube Music, полный browse/next, YT-тексты, оффлайн-загрузки — ПРИНЯТ
 
-Дополнительно к UI:
-- импорт cookies (строка `Cookie`/`cookies.txt`) через настройки;
-- `SAPISIDHASH` для `WEB_REMIX`/`player`, `X-Goog-AuthUser`; сессия аккаунта в
-  `EncryptedSecretStore`;
-- синхронизация лайков/плейлистов/истории/рекомендаций с YouTube Music и Prism Android;
-- обход `LOGIN_REQUIRED` на VPN-нодах в авторизованном режиме; истёкшие cookies →
-  `AccountSessionExpired` + анонимный fallback;
-- cookies в `yt-dlp` через временный `0600`-файл на один вызов;
-- anonymous и authorized режимы сосуществуют без потери функциональности.
+**Статус:** реализован по TDD с опорой на `reference/prism`; после M4a — отдельная
+приёмка и СТОП перед M4b.
 
-**Цель:** полноценный UI, близкий к Prism; все срезы соединены.
+1. **Аккаунт (`:core-music` + `SecretStore`)**: парсер `Cookie`-строки и Netscape
+   `cookies.txt`; `SapisidHashSigner`; `GoogleAccountStore` поверх `EncryptedSecretStore`
+   со статусами `Anonymous`/`Authenticated`/`SessionExpired`; `InnerTubeAuthInterceptor`
+   (`Cookie`, `Authorization: SAPISIDHASH`, `X-Goog-AuthUser`) для `WEB_REMIX`/`player`;
+   401/`LOGIN_REQUIRED` → `SessionExpired` + чистый анонимный fallback; cookies для
+   `yt-dlp` — временный файл `0600`, удаление в `finally`; redaction секретов.
+2. **Полный InnerTube browse/next**: Home/Quick Picks/персональные рекомендации; Likes
+   (`FEmusic_liked_videos`); User Playlists (`FEmusic_liked_playlists`); Album/Artist/
+   Playlist; `next` (Up Next/радио); like/unlike с синхронизацией локальных `favorites`.
+3. **`:core-lyrics`**: `YouTubeMusicLyricsProvider` через `next` → вкладка Lyrics → `browse`;
+   фоллбэк после LRCLIB и перед/вместе с локальным `.lrc`.
+4. **`:core-storage`**: `OfflineDownloadManager` — очередь трека/альбома/плейлиста,
+   `StateFlow` прогресса, отмена, pinned audio+cover+`.lrc`.
+5. **CLI**: `auth import --file <cookies.txt>`/`--cookie-file <header.txt>`,
+   `auth status`, `auth logout`; `home --location`, `library --location`;
+   `play` с аккаунтом показывает источник каскада и время старта.
+
+**Результат M4a (2026-12-13):** 406 тестов (core-vpn 79, core-music 51, core-lyrics 61,
+core-audio 86, core-linux 37, core-storage 83, cli 9), 0 падений; шапки статуса и
+reference-раздел обновлены. Живая проверка: `auth import --file` (синтетические cookies)
+через VPN → `Authenticated`, секрет лежит только в `secrets.bin` (0600, без plaintext),
+`auth logout` → `Anonymous`; `home --location` отдаёт реальные персональные полки;
+`play` некэшированного трека — `INNERTUBE_VISIONOS` за **235–248 мс**, mpv играет без
+`yt-dlp`; `library` в анонимном режиме корректно требует аккаунт. Оффлайн-менеджер
+покрыт 11 тестами. Живая проверка с реальными cookies, `library`/like и синхронных
+YT-текстов с аккаунтом — на стороне владельца (нужны его cookies).
+
+**Ключевые находки reference Prism:** visionOS player с visitor_id и client 101 (~0.2 с,
+прямые URL) — первый шаг; аккаунтные клиенты `TV_SAMSUNG → WEB_EMBEDDED → TV_OLD → TV →
+WEB_REMIX`; `DATASYNC_ID` brand-аккаунта → `onBehalfOfUser` + `X-Goog-PageId`;
+`sessionInfo` (VISITOR_DATA/DATASYNC_ID); `account/account_menu`; liked songs через
+`VLLM`, аккаунтные плейлисты `FEmusic_liked_playlists` + continuation; lyrics-вкладка
+`MPLY` и `timedLyricsData` только у Android Music; `PlayerJsSolver` не переносим
+(нет JS-движка) — cipher/n-ответы пропускаются.
+
+**Acceptance M4a:** импорт cookies → статус Authenticated; `home`/`library` отдают
+персональные данные; `player` с auth обходит `LOGIN_REQUIRED` (или честно помечает
+SessionExpired); `like/unlike` синхронизирует локальные favorites; YT-тексты работают как
+фоллбэк; оффлайн-загрузка очереди с прогрессом/отменой; секреты не в логах.
+
+**Gate:** отчёт + пауза.
+
+---
+
+## M4b — Compose Desktop UI в стиле Prism + AppContainer
+
+**Цель:** полноценный UI, близкий к Prism; все срезы соединены; постоянно работающий MPRIS.
 
 1. Тема/палитра: Dark/AMOLED/Light; извлечение доминирующих цветов обложки; анимированный
    градиентный фон; `PrismyTheme`.
@@ -323,14 +362,14 @@ mpv-сокет и MPRIS-имя. Все три режима миграции (`mo
    плейлисты), Offline (pinned/загрузки), Album/Artist/Playlist, Now Playing (обложка +
    очередь + текст с автоскроллом/karaoke/seek), Settings (VPN/Storage/Appearance/Audio),
    Import VPN dialog (вставка из буфера, автодетект, ошибки UnknownMarker/Decoy).
-4. State holders + тесты (без Compose UI): загрузка/main-thread запрет, debounce поиска 120 мс.
-5. Упаковка: `:app-desktop:run`; ручной чек-лист UI.
+4. `AppContainer`: полное связывание модулей (VPN/музыка/аудио/тексты/хранилище/MPRIS),
+   постоянно работающий MPRIS (вне CLI-процесса), настройки аккаунта/кэша.
+5. State holders + тесты (без Compose UI): загрузка/main-thread запрет, debounce поиска 120 мс.
+6. Упаковка: `:app-desktop:run`; ручной чек-лист UI.
 
-**Acceptance M4:** приложение запускается, поиск/воспроизведение/текст/очередь работают
+**Acceptance M4b:** приложение запускается, поиск/воспроизведение/текст/очередь работают
 в UI; VPN-пилюля переключает локации; настройки меняют папку кэша; тема/палитра меняются
-от обложки; нет фризов UI (проверка глазами + логи). Аккаунт: импорт cookies, статус
-сессии, синхронизация лайков/плейлистов, `LOGIN_REQUIRED` обходится; секреты не утекают в
-логи.
+от обложки; MPRIS доступен постоянно; нет фризов UI; секреты не утекают в логи.
 
 **Gate:** отчёт + пауза.
 

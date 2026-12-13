@@ -2,6 +2,7 @@ package io.prismy.core.music.innertube
 
 import io.prismy.core.music.HomeSection
 import io.prismy.core.music.MediaItem
+import io.prismy.core.music.Playlist
 import io.prismy.core.music.SearchSuggestion
 import io.prismy.core.music.Track
 import kotlinx.serialization.json.JsonArray
@@ -23,15 +24,69 @@ internal object InnerTubeParsing {
             .distinct()
             .map { SearchSuggestion(it) }
 
-    fun parseHomeSections(root: JsonObject): List<HomeSection> =
-        root.collectNamedObjects("musicCarouselShelfRenderer").mapNotNull { shelf ->
+    fun parseHomeSections(root: JsonObject): List<HomeSection> {
+        val sections = mutableListOf<HomeSection>()
+        root.collectNamedObjects("musicCarouselShelfRenderer").forEach { shelf ->
             val header = shelf.collectNamedObjects("musicCarouselShelfBasicHeaderRenderer").firstOrNull()
-            val title = header?.obj("title")?.runsText()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val title = header?.obj("title")?.runsText()?.takeIf { it.isNotBlank() } ?: return@forEach
+            val items = linkedSetOf<MediaItem>()
+            shelf.collectNamedObjects("musicResponsiveListItemRenderer")
+                .mapNotNull(::trackFromRenderer)
+                .forEach { items += MediaItem.Song(it) }
+            shelf.collectNamedObjects("musicTwoRowItemRenderer")
+                .mapNotNull(::playlistFromTwoRow)
+                .forEach { items += MediaItem.PlaylistRef(it) }
+            if (items.isNotEmpty()) sections += HomeSection(title, items.toList())
+        }
+        root.collectNamedObjects("musicShelfRenderer").forEach { shelf ->
+            val title = shelf.collectNamedObjects("musicShelfRenderer")
+                .firstOrNull()?.obj("title")?.runsText()
+                ?: shelf.collectNamedObjects("musicResponsiveHeaderRenderer").firstOrNull()?.obj("title")?.runsText()
+                ?: "Quick picks"
             val items = shelf.collectNamedObjects("musicResponsiveListItemRenderer")
                 .mapNotNull(::trackFromRenderer)
                 .map(MediaItem::Song)
-            if (items.isEmpty()) null else HomeSection(title, items)
+            if (items.isNotEmpty()) sections += HomeSection(title, items)
         }
+        return sections.distinctBy { it.title to it.items.map(MediaItem::id) }
+    }
+
+    fun continuationToken(root: JsonObject): String? {
+        var token: String? = null
+        fun visit(element: kotlinx.serialization.json.JsonElement) {
+            when (element) {
+                is JsonObject -> {
+                    (element["nextContinuationData"] as? JsonObject)?.string("continuation")?.let { token = it }
+                    (element["nextRadioContinuationData"] as? JsonObject)?.string("continuation")?.let { token = it }
+                    (element["continuationCommand"] as? JsonObject)?.string("token")?.let { token = it }
+                    element.values.forEach(::visit)
+                }
+                is JsonArray -> element.forEach(::visit)
+                else -> Unit
+            }
+        }
+        visit(root)
+        return token
+    }
+
+    fun parsePlaylists(root: JsonObject): List<Playlist> =
+        root.collectNamedObjects("musicTwoRowItemRenderer")
+            .mapNotNull(::playlistFromTwoRow)
+            .distinctBy(Playlist::id)
+
+    private fun playlistFromTwoRow(renderer: JsonObject): Playlist? {
+        val browseId = renderer.collectNamedObjects("browseEndpoint")
+            .firstOrNull()?.string("browseId")
+            ?: return null
+        val title = renderer.obj("title")?.runsText()?.takeIf { it.isNotBlank() } ?: return null
+        val subtitle = renderer.obj("subtitle")?.runsText()?.takeIf { it.isNotBlank() }
+        return Playlist(
+            id = browseId,
+            title = title,
+            description = subtitle,
+            thumbnailUrl = lastThumbnail(renderer),
+        )
+    }
 
     fun parseRadioTracks(root: JsonObject): List<Track> =
         root.collectNamedObjects("playlistPanelVideoRenderer").mapNotNull { renderer ->

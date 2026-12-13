@@ -3,6 +3,7 @@ package io.prismy.cli
 import io.prismy.core.audio.StreamMimeTypes
 import io.prismy.core.lyrics.CascadingLyricsRepository
 import io.prismy.core.lyrics.LrclibProvider
+import io.prismy.core.lyrics.YouTubeMusicLyricsProvider
 import io.prismy.core.lyrics.LyricsQuery
 import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.Track
@@ -32,7 +33,8 @@ internal suspend fun downloadCommand(arguments: List<String>, service: io.prismy
     val paths = CliPaths.default()
     return CliStorage(paths).use { storage ->
         withRoute(service, options) { provider ->
-            val stack = buildMusicStack(provider, io.prismy.core.music.innertube.MusicClientSettings().withOptions(options))
+            val account = loadAccount(paths)
+            val stack = buildMusicStack(provider, io.prismy.core.music.innertube.MusicClientSettings().withOptions(options), account)
             val track = stack.api.track(videoId)
                 ?: Track(videoId = videoId, title = videoId, artists = emptyList())
             val stream = stack.resolver.resolve(videoId, options.quality)
@@ -49,7 +51,7 @@ internal suspend fun downloadCommand(arguments: List<String>, service: io.prismy
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
 
                 val coverRelative = downloadCover(stack.httpClient, root, videoId, track)
-                val lyricsRelative = downloadLyrics(stack.httpClient, root, videoId, track)
+                val lyricsRelative = downloadLyrics(stack.httpClient, stack.innerTubeHttp, root, videoId, track)
                 storage.cache.pinOffline(
                     CacheEntry(
                         videoId = videoId,
@@ -103,9 +105,20 @@ private fun downloadCover(client: OkHttpClient, root: Path, videoId: String, tra
     }
 }
 
-private suspend fun downloadLyrics(client: OkHttpClient, root: Path, videoId: String, track: Track): String? {
+private suspend fun downloadLyrics(
+    client: OkHttpClient,
+    innertubeHttp: io.prismy.core.music.innertube.InnerTubeHttp,
+    root: Path,
+    videoId: String,
+    track: Track,
+): String? {
     return try {
-        val repository = CascadingLyricsRepository(providers = listOf(LrclibProvider(client)))
+        val repository = CascadingLyricsRepository(
+            providers = listOf(
+                LrclibProvider(client),
+                YouTubeMusicLyricsProvider(InnerTubeLyricsTransport(innertubeHttp)),
+            ),
+        )
         val lyrics = repository.find(
             LyricsQuery(
                 videoId = videoId,

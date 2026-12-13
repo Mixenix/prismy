@@ -18,6 +18,8 @@ class CascadingStreamResolver(
     private val external: ExternalAudioSource? = null,
     private val cache: StreamUrlCache = InMemoryStreamUrlCache(),
     private val clock: Clock = Clock.systemUTC(),
+    private val visionOs: InnerTubeStreamSource? = null,
+    private val account: InnerTubeStreamSource? = null,
 ) : StreamResolver {
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
@@ -41,6 +43,12 @@ class CascadingStreamResolver(
 
     private fun sources(): List<Pair<String, suspend (String, AudioQuality) -> ResolvedStream?>> =
         buildList<Pair<String, suspend (String, AudioQuality) -> ResolvedStream?>> {
+            visionOs?.let { source ->
+                add("visionos" to { videoId, quality -> source.resolve(videoId, quality) })
+            }
+            account?.let { source ->
+                add("account" to { videoId, quality -> source.resolve(videoId, quality) })
+            }
             add("innertube" to { videoId, quality -> innerTube.resolve(videoId, quality) })
             newPipe?.let { gateway ->
                 add("newpipe" to { videoId, quality -> gateway.resolve(videoId, quality) })

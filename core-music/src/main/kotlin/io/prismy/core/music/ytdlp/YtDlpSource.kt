@@ -23,6 +23,7 @@ class YtDlpSource(
     private val proxyProvider: ProxyEndpointProvider,
     private val clock: Clock = Clock.systemUTC(),
     private val timeoutMs: Long = 60_000,
+    private val cookieProvider: (() -> String?)? = null,
 ) : ExternalAudioSource {
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream? =
@@ -38,66 +39,109 @@ class YtDlpSource(
         }
 
     private fun runProcess(videoId: String, quality: AudioQuality): ResolvedStream? {
-        val command = buildList {
-            add(binary.toString())
-            proxyProvider.currentEndpoint()?.let { endpoint ->
-                if (endpoint.httpPort > 0) {
-                    add("--proxy")
-                    add("http://${endpoint.host}:${endpoint.httpPort}")
+        var cookieFile: Path? = null
+        return try {
+            val command = buildList {
+                add(binary.toString())
+                proxyProvider.currentEndpoint()?.let { endpoint ->
+                    if (endpoint.httpPort > 0) {
+                        add("--proxy")
+                        add("http://${endpoint.host}:${endpoint.httpPort}")
+                    }
+                }
+                cookieProvider?.invoke()?.takeIf { it.isNotBlank() }?.let { header ->
+                    cookieFile = writeCookieFile(header)
+                    add("--cookies")
+                    add(cookieFile.toString())
+                }
+                addAll(
+                    listOf(
+                        "--no-playlist",
+                        "--no-warnings",
+                        "--no-progress",
+                        "-f",
+                        "bestaudio[ext=webm]/bestaudio",
+                        "--print",
+                        "%(url)s\t%(ext)s\t%(abr)s",
+                        "https://www.youtube.com/watch?v=$videoId",
+                    ),
+                )
+            }
+            val process = try {
+                ProcessBuilder(command)
+                    .redirectErrorStream(true)
+                    .start()
+            } catch (_: Exception) {
+                return null
+            }
+            val completed = try {
+                process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (!completed) {
+                process.destroyForcibly()
+                return null
+            }
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            if (process.exitValue() != 0) return null
+            val line = output.lineSequence()
+                .firstOrNull { it.startsWith("http", ignoreCase = true) }
+                ?: return null
+            val parts = line.split('\t')
+            val url = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return null
+            val extension = parts.getOrNull(1).orEmpty()
+            val bitrate = parts.getOrNull(2)?.toDoubleOrNull()?.toInt()
+                ?.takeIf { it > 0 }
+                ?: quality.targetKbps
+            ResolvedStream(
+                videoId = videoId,
+                url = url,
+                expiresAt = expiresAt(url),
+                mimeType = if (extension.contains("webm", ignoreCase = true)) "audio/webm" else "audio/mp4",
+                codec = null,
+                bitrateKbps = bitrate,
+                contentLengthBytes = null,
+                itag = null,
+                source = StreamSource.YTDLP,
+            )
+        } finally {
+            cookieFile?.let { file ->
+                try {
+                    Files.deleteIfExists(file)
+                } catch (_: Exception) {
+                    // best effort; the file is owner-only and short lived
                 }
             }
-            addAll(
-                listOf(
-                    "--no-playlist",
-                    "--no-warnings",
-                    "--no-progress",
-                    "-f",
-                    "bestaudio[ext=webm]/bestaudio",
-                    "--print",
-                    "%(url)s\t%(ext)s\t%(abr)s",
-                    "https://www.youtube.com/watch?v=$videoId",
+        }
+    }
+
+    private fun writeCookieFile(cookieHeader: String): Path {
+        val file = Files.createTempFile("prismy-cookies-", ".txt")
+        try {
+            Files.setPosixFilePermissions(
+                file,
+                setOf(
+                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
                 ),
             )
+        } catch (_: UnsupportedOperationException) {
+            // non-POSIX filesystem: temp file location still limits access
         }
-        val process = try {
-            ProcessBuilder(command)
-                .redirectErrorStream(true)
-                .start()
-        } catch (_: Exception) {
-            return null
+        val lines = buildList {
+            add("# Netscape HTTP Cookie File")
+            cookieHeader.split(';').map(String::trim).filter(String::isNotBlank).forEach { pair ->
+                val separator = pair.indexOf('=')
+                if (separator <= 0) return@forEach
+                val name = pair.substring(0, separator)
+                val value = pair.substring(separator + 1)
+                add(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t$name\t$value")
+            }
         }
-        val completed = try {
-            process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        }
-        if (!completed) {
-            process.destroyForcibly()
-            return null
-        }
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        if (process.exitValue() != 0) return null
-        val line = output.lineSequence()
-            .firstOrNull { it.startsWith("http", ignoreCase = true) }
-            ?: return null
-        val parts = line.split('\t')
-        val url = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return null
-        val extension = parts.getOrNull(1).orEmpty()
-        val bitrate = parts.getOrNull(2)?.toDoubleOrNull()?.toInt()
-            ?.takeIf { it > 0 }
-            ?: quality.targetKbps
-        return ResolvedStream(
-            videoId = videoId,
-            url = url,
-            expiresAt = expiresAt(url),
-            mimeType = if (extension.contains("webm", ignoreCase = true)) "audio/webm" else "audio/mp4",
-            codec = null,
-            bitrateKbps = bitrate,
-            contentLengthBytes = null,
-            itag = null,
-            source = StreamSource.YTDLP,
-        )
+        Files.writeString(file, lines.joinToString("\n") + "\n")
+        return file
     }
 
     private fun expiresAt(url: String): Instant {

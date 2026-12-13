@@ -122,6 +122,8 @@ enum class AudioQuality(val targetKbps: Int) {
 }
 
 enum class StreamSource {
+    INNERTUBE_VISIONOS,
+    INNERTUBE_ACCOUNT,
     INNERTUBE_ANDROID_VR,
     INNERTUBE_ANDROID_MUSIC,
     INNERTUBE_IOS,

@@ -1,6 +1,7 @@
 package io.prismy.core.music.innertube
 
 import io.prismy.core.music.AudioQuality
+import io.prismy.core.music.Playlist
 import io.prismy.core.music.ResolvedStream
 import io.prismy.core.music.SearchFilter
 import io.prismy.core.music.Track
@@ -45,10 +46,24 @@ class InnerTubeMusicApiTest {
         youtubeBaseUrl = server.url("/").toString().trimEnd('/'),
     )
 
-    private fun api(fallback: NewPipeGateway? = null): InnerTubeMusicApi {
+    private fun api(
+        fallback: NewPipeGateway? = null,
+        account: io.prismy.core.music.auth.GoogleAuthProvider? = null,
+    ): InnerTubeMusicApi {
         val settings = settings()
-        val http = InnerTubeHttp(client, InnerTubeBootstrap(client, settings, clock), settings)
-        return InnerTubeMusicApi(http, fallback)
+        val http = InnerTubeHttp(client, InnerTubeBootstrap(client, settings, clock), settings, account)
+        return InnerTubeMusicApi(http, fallback, account)
+    }
+
+    private object AuthenticatedProvider : io.prismy.core.music.auth.GoogleAuthProvider {
+        override fun status(): io.prismy.core.music.auth.GoogleAccountStatus =
+            io.prismy.core.music.auth.GoogleAccountStatus.Authenticated("Amir")
+
+        override fun authHeaders(now: java.time.Instant?) = null
+
+        override fun cookieHeader(): String? = null
+
+        override fun markSessionExpired() = Unit
     }
 
     @Test
@@ -79,6 +94,117 @@ class InnerTubeMusicApiTest {
         assertEquals("ru", context["hl"]!!.jsonPrimitive.content)
         assertEquals("visitor-data-1", context["visitorData"]!!.jsonPrimitive.content)
         assertEquals("EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D", body["params"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `parses home shelves with songs and playlists`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody(HOME_JSON))
+
+        val sections = api().home()
+
+        assertEquals("Quick picks", sections.single().title)
+        assertTrue(sections.single().items.any { it is io.prismy.core.music.MediaItem.Song })
+        assertTrue(sections.single().items.any { it is io.prismy.core.music.MediaItem.PlaylistRef })
+    }
+
+    @Test
+    fun `parses album with immersive header`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody(ALBUM_JSON))
+
+        val page = api().album("MPREbAlbum")
+
+        assertEquals("Album X", page.album.title)
+        assertEquals("album-track", page.tracks.single().videoId)
+    }
+
+    @Test
+    fun `parses artist with visual header and top tracks`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody(ARTIST_JSON))
+
+        val page = api().artist("UCartist")
+
+        assertEquals("Artist X", page.artist.name)
+        assertEquals("artist-track", page.topTracks.single().videoId)
+    }
+
+    @Test
+    fun `parses playlist with VL prefix`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody(PLAYLIST_PAGE_JSON))
+
+        val page = api().playlist("PLone")
+
+        assertEquals("Playlist One", page.playlist.title)
+        assertEquals("playlist-track", page.tracks.single().videoId)
+        server.takeRequest()
+        val request = server.takeRequest()
+        assertTrue(request.body.readUtf8().contains("VLPLone"))
+    }
+
+    @Test
+    fun `parses next radio panel`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody(NEXT_JSON))
+
+        val radio = api().radio("seed-video")
+
+        assertEquals("radio-video", radio.single().videoId)
+    }
+
+    @Test
+    fun `reads liked tracks from the account playlist`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody(LIKED_JSON))
+        val api = api(account = AuthenticatedProvider)
+
+        val tracks = api.likedTracks()
+
+        assertEquals(listOf("liked-video"), tracks.map(Track::videoId))
+        server.takeRequest()
+        val request = server.takeRequest()
+        assertTrue(request.body.readUtf8().contains("VLLM"))
+    }
+
+    @Test
+    fun `follows liked tracks continuation`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody(LIKED_PAGE_ONE))
+        server.enqueue(MockResponse().setBody(LIKED_PAGE_TWO))
+        val api = api(account = AuthenticatedProvider)
+
+        val tracks = api.likedTracks()
+
+        assertEquals(listOf("liked-one", "liked-two"), tracks.map(Track::videoId))
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun `reads account playlists`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody(PLAYLISTS_JSON))
+        val api = api(account = AuthenticatedProvider)
+
+        val playlists = api.userPlaylists()
+
+        assertEquals(listOf("Playlist One"), playlists.map(Playlist::title))
+        assertEquals("VLPLplaylist", playlists.single().id)
+    }
+
+    @Test
+    fun `sends like and unlike to YouTube Music`() = runTest {
+        server.enqueue(MockResponse().setBody(HOME_HTML))
+        server.enqueue(MockResponse().setBody("{}"))
+        val api = api(account = AuthenticatedProvider)
+
+        assertTrue(api.setLiked("liked-video", true))
+
+        server.takeRequest()
+        val request = server.takeRequest()
+        assertTrue(request.path!!.contains("/like/like"))
+        assertTrue(request.body.readUtf8().contains("liked-video"))
     }
 
     @Test
@@ -164,11 +290,115 @@ class InnerTubeMusicApiTest {
         ]}}]}}}
         """
 
+        const val HOME_JSON = """
+        {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicCarouselShelfRenderer":{
+            "header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Quick picks"}]}}},
+            "contents":[
+              {"musicResponsiveListItemRenderer":{
+                "playlistItemData":{"videoId":"home-song"},
+                "flexColumns":[
+                  {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Home Song"}]}}},
+                  {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"}]}}}
+                ]}},
+              {"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Home Playlist"}]},
+                "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLhome"}}}}
+            ]}}
+        ]}}}}]}}}
+        """
+
+        const val ALBUM_JSON = """
+        {"header":{"musicImmersiveHeaderRenderer":{"title":{"runs":[{"text":"Album X"}]}}},
+         "contents":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[
+          {"musicResponsiveListItemRenderer":{
+            "playlistItemData":{"videoId":"album-track"},
+            "flexColumns":[
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Album Track"}]}}},
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"},{"text":" • "},{"text":"2:00"}]}}}
+            ]}}
+        ]}}]}}}
+        """
+
+        const val ARTIST_JSON = """
+        {"header":{"musicVisualHeaderRenderer":{"title":{"runs":[{"text":"Artist X"}]}}},
+         "contents":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[
+          {"musicResponsiveListItemRenderer":{
+            "playlistItemData":{"videoId":"artist-track"},
+            "flexColumns":[
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist Track"}]}}},
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"}]}}}
+            ]}}
+        ]}}]}}}
+        """
+
+        const val PLAYLIST_PAGE_JSON = """
+        {"header":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"Playlist One"}]}}},
+         "contents":{"sectionListRenderer":{"contents":[{"musicPlaylistShelfRenderer":{"contents":[
+          {"musicResponsiveListItemRenderer":{
+            "playlistItemData":{"videoId":"playlist-track"},
+            "flexColumns":[
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Playlist Track"}]}}},
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"}]}}}
+            ]}}
+        ]}}]}}}
+        """
+
+        const val NEXT_JSON = """
+        {"contents":{"singleColumnMusicWatchNextResultsRenderer":{"tabbedRenderer":{"watchNextTabbedResultsRenderer":{"tabs":[]}}}},
+         "playlistPanelRenderer":{"contents":[{"playlistPanelVideoRenderer":{
+           "videoId":"radio-video","title":{"runs":[{"text":"Radio Song"}]},
+           "longBylineText":{"runs":[{"text":"Artist"}]},"lengthText":{"runs":[{"text":"3:00"}]}
+         }}]}}
+        """
+
         const val SUGGESTIONS_JSON = """
         {"contents":[{"searchSuggestionsSectionRenderer":{"contents":[
           {"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"adele hello"}]}}},
           {"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"adele someone like you"}]}}}
         ]}}]}
+        """
+
+        const val LIKED_JSON = """
+        {"contents":{"musicPlaylistShelfRenderer":{"contents":[
+          {"musicResponsiveListItemRenderer":{
+            "playlistItemData":{"videoId":"liked-video"},
+            "flexColumns":[
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Liked Song"}]}}},
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"},{"text":" • "},{"text":"3:00"}]}}},
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"1M plays"}]}}}
+            ]
+          }}
+        ]}}}
+        """
+
+        const val LIKED_PAGE_ONE = """
+        {"contents":{"musicPlaylistShelfRenderer":{"contents":[
+          {"musicResponsiveListItemRenderer":{
+            "playlistItemData":{"videoId":"liked-one"},
+            "flexColumns":[
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"One"}]}}},
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"}]}}}
+            ]}}
+        ],"continuations":[{"nextContinuationData":{"continuation":"page-two"}}]}}}
+        """
+
+        const val LIKED_PAGE_TWO = """
+        {"continuationContents":{"musicPlaylistShelfContinuation":{"contents":[
+          {"musicResponsiveListItemRenderer":{
+            "playlistItemData":{"videoId":"liked-two"},
+            "flexColumns":[
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Two"}]}}},
+              {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"}]}}}
+            ]}}
+        ]}}}
+        """
+
+        const val PLAYLISTS_JSON = """
+        {"contents":[{"musicTwoRowItemRenderer":{
+          "title":{"runs":[{"text":"Playlist One"}]},
+          "subtitle":{"runs":[{"text":"Artist"}]},
+          "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLplaylist"}}
+        }}]}
         """
     }
 }

@@ -19,6 +19,12 @@ sealed class MusicError(message: String, cause: Throwable? = null) : Exception(m
     class FeatureUnavailable(val feature: String) :
         MusicError("Music feature is not available: $feature")
 
+    class InvalidCookies :
+        MusicError("YouTube Music cookies are missing or malformed")
+
+    class AuthenticationRequired :
+        MusicError("YouTube Music account authentication is required for this action")
+
     class StreamResolveFailed(val videoId: String, reason: String, cause: Throwable? = null) :
         MusicError("Failed to resolve stream for this track: $reason", cause)
 
