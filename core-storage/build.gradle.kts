@@ -8,6 +8,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core-platform"))
     implementation(project(":core-music"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)

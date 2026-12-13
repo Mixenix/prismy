@@ -1,5 +1,6 @@
 package io.prismy.core.vpn.runtime
 
+import io.prismy.core.platform.OperatingSystem
 import io.prismy.core.vpn.GeoAsset
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -15,10 +16,17 @@ class XrayInstallationResolverTest {
     lateinit var root: Path
 
     private fun executable(path: Path): Path {
-        Files.createDirectories(path.parent)
-        Files.writeString(path, "#!/bin/sh\nexit 0\n")
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwxr-xr-x"))
-        return path
+        val target = if (OperatingSystem.current() == OperatingSystem.WINDOWS && !path.fileName.toString().endsWith(".exe")) {
+            path.resolveSibling(path.fileName.toString() + ".exe")
+        } else {
+            path
+        }
+        Files.createDirectories(target.parent)
+        Files.writeString(target, "#!/bin/sh\nexit 0\n")
+        if (OperatingSystem.current() != OperatingSystem.WINDOWS) {
+            Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwxr-xr-x"))
+        }
+        return target
     }
 
     private fun assets(directory: Path) {

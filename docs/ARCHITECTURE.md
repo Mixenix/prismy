@@ -15,6 +15,13 @@
    Stream URL cache → prefetch → файловый кэш → локальный stream-сервер.
 5. **Без root и без TUN.** Track B: локальные порты Xray + HTTP-прокси в OkHttp.
 
+## 1.1 Platform layer (M6)
+
+`:core-platform` содержит `OperatingSystem` и `FilePermissions`; UI/CLI не вызывают
+POSIX-права напрямую. `AppPaths` выбирает XDG/Application Support/AppData; MPRIS работает
+только на Linux, остальные ОС получают `NoOpMprisService`; mpv IPC выбирает UNIX socket
+или Windows named pipe; xray/mpv/yt-dlp ищутся в PATH, Homebrew, app `bin/` и per-user bin.
+
 ## 2. Модули и зависимости
 
 ```

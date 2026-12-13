@@ -23,6 +23,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
@@ -107,7 +108,7 @@ fun main() {
                     textInputFocused = currentState?.textInputFocused == true,
                 )
                 when {
-                    guard.allowsSearchFocus() && event.isCtrlPressed && event.key == Key.K -> {
+                    guard.allowsSearchFocus() && (event.isCtrlPressed || event.isMetaPressed) && event.key == Key.K -> {
                         searchFocus.requestFocus()
                         true
                     }

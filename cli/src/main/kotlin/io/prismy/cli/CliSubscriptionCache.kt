@@ -10,7 +10,7 @@ import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermission
+import io.prismy.core.platform.FilePermissions
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
@@ -108,16 +108,7 @@ class CliSubscriptionCache(private val directory: Path) : SubscriptionCache {
     }
 
     private fun setOwnerOnly(path: Path, executable: Boolean) {
-        val permissions = buildSet {
-            add(PosixFilePermission.OWNER_READ)
-            add(PosixFilePermission.OWNER_WRITE)
-            if (executable) add(PosixFilePermission.OWNER_EXECUTE)
-        }
-        try {
-            Files.setPosixFilePermissions(path, permissions)
-        } catch (_: UnsupportedOperationException) {
-            // non-POSIX filesystem; the CLI still works, permissions are best effort
-        }
+        FilePermissions.restrictToOwner(path, isDirectory = executable)
     }
 
     @Serializable

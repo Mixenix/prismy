@@ -4,6 +4,18 @@
 Платформа: Linux (приоритет Arch Linux, Wayland/KDE, PipeWire), JVM 21, Compose for Desktop.
 Приложение: **Prismy**, bundle id `io.prismy.desktop`.
 
+### 1.2 Кроссплатформенные пути (M6)
+
+| ОС | data/config | cache | runtime |
+|---|---|---|---|
+| Linux | XDG data/config | XDG cache | XDG runtime |
+| macOS | `~/Library/Application Support/Prismy` | `~/Library/Caches/Prismy` | `/tmp/prismy-<user>` (короткий UNIX socket) |
+| Windows | `%LOCALAPPDATA%\Prismy` / `%APPDATA%\Prismy` | `%LOCALAPPDATA%\Prismy\Cache` | `%TEMP%\Prismy` |
+
+Permissions: POSIX `0600/0700`; Windows owner-only ACL; MPRIS только Linux; mpv IPC —
+UNIX socket на Linux/macOS, named pipe на Windows; бинарники ищутся с `.exe`, Homebrew
+путями и `bin/` рядом с приложением.
+
 ## 1. Продукт
 
 Prismy — десктопный клиент YouTube Music для Linux, повторяющий поведение Android-клиента

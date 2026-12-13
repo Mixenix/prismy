@@ -5,12 +5,16 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import io.prismy.core.platform.OperatingSystem
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class CliSubscriptionCacheTest {
     @TempDir
@@ -41,11 +45,23 @@ class CliSubscriptionCacheTest {
         val cache = CliSubscriptionCache(directory)
         cache.save(stored)
 
-        val payloadPermissions = Files.getPosixFilePermissions(directory.resolve("subscription.bin"))
-        val keyPermissions = Files.getPosixFilePermissions(directory.resolve("subscription.key"))
-
-        assertEquals(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), payloadPermissions)
-        assertEquals(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), keyPermissions)
+        val payload = directory.resolve("subscription.bin")
+        val key = directory.resolve("subscription.key")
+        if (OperatingSystem.current() == OperatingSystem.WINDOWS) {
+            val view = Files.getFileAttributeView(payload, AclFileAttributeView::class.java)
+            requireNotNull(view)
+            assertEquals(System.getProperty("user.name"), view.acl.single().principal().name)
+            assertTrue(view.acl.single().permissions().contains(AclEntryPermission.READ_DATA))
+        } else {
+            assertEquals(
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                Files.getPosixFilePermissions(payload),
+            )
+            assertEquals(
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                Files.getPosixFilePermissions(key),
+            )
+        }
     }
 
     @Test

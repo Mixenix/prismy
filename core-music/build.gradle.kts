@@ -8,6 +8,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core-platform"))
     implementation(project(":core-vpn"))
     implementation("com.github.TeamNewPipe.NewPipeExtractor:extractor:v0.24.8")
     implementation(libs.kotlinx.coroutines.core)

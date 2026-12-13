@@ -8,6 +8,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core-platform"))
     implementation(project(":core-music"))
     implementation(project(":core-vpn"))
     implementation(libs.kotlinx.coroutines.core)

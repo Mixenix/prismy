@@ -14,6 +14,7 @@ application {
 }
 
 dependencies {
+    implementation(project(":core-platform"))
     implementation(project(":core-vpn"))
     implementation(project(":core-music"))
     implementation(project(":core-lyrics"))

@@ -1,5 +1,6 @@
 package io.prismy.app
 
+import io.prismy.core.platform.OperatingSystem
 import java.nio.file.Path
 
 data class AppPaths(
@@ -14,20 +15,53 @@ data class AppPaths(
     val lyricsDir: Path get() = cacheDir.resolve("lyrics")
 
     companion object {
-        fun default(environment: Map<String, String> = System.getenv()): AppPaths {
-            val home = Path.of(System.getProperty("user.home"))
-            fun base(name: String, fallback: Path): Path =
-                environment[name]?.takeIf { it.isNotBlank() }?.let(Path::of) ?: fallback
-            val data = base("XDG_DATA_HOME", home.resolve(".local/share"))
-            val cache = base("XDG_CACHE_HOME", home.resolve(".cache"))
-            val config = base("XDG_CONFIG_HOME", home.resolve(".config"))
-            val runtime = base("XDG_RUNTIME_DIR", Path.of(System.getProperty("java.io.tmpdir")))
-            return AppPaths(
-                dataDir = data.resolve("prismy"),
-                cacheDir = cache.resolve("prismy"),
-                configDir = config.resolve("prismy"),
-                runtimeDir = runtime.resolve("prismy"),
-            )
+        fun default(
+            environment: Map<String, String> = System.getenv(),
+            os: OperatingSystem = OperatingSystem.current(),
+            userHome: Path = Path.of(System.getProperty("user.home")),
+            tempDirectory: Path = Path.of(System.getProperty("java.io.tmpdir")),
+        ): AppPaths {
+            fun env(name: String): String? =
+                environment[name]?.takeIf { it.isNotBlank() }
+                    ?: environment[name.lowercase()]?.takeIf { it.isNotBlank() }
+            fun path(name: String, fallback: Path): Path =
+                env(name)?.let(Path::of) ?: fallback
+            return when (os) {
+                OperatingSystem.LINUX -> {
+                    val data = path("XDG_DATA_HOME", userHome.resolve(".local/share"))
+                    val cache = path("XDG_CACHE_HOME", userHome.resolve(".cache"))
+                    val config = path("XDG_CONFIG_HOME", userHome.resolve(".config"))
+                    val runtime = path("XDG_RUNTIME_DIR", tempDirectory)
+                    AppPaths(
+                        dataDir = data.resolve("prismy"),
+                        cacheDir = cache.resolve("prismy"),
+                        configDir = config.resolve("prismy"),
+                        runtimeDir = runtime.resolve("prismy"),
+                    )
+                }
+                OperatingSystem.MACOS -> {
+                    val support = userHome.resolve("Library/Application Support/Prismy")
+                    // Short /tmp path: mpv.sock + path must stay below UNIX socket's 104-byte limit.
+                    val user = System.getProperty("user.name").orEmpty().ifBlank { "user" }
+                    val runtime = Path.of("/tmp", "prismy-" + user.filter { it.isLetterOrDigit() || it == '_' })
+                    AppPaths(
+                        dataDir = support,
+                        cacheDir = userHome.resolve("Library/Caches/Prismy"),
+                        configDir = support,
+                        runtimeDir = runtime,
+                    )
+                }
+                OperatingSystem.WINDOWS -> {
+                    val appData = path("APPDATA", userHome.resolve("AppData/Roaming"))
+                    val localAppData = path("LOCALAPPDATA", userHome.resolve("AppData/Local"))
+                    AppPaths(
+                        dataDir = localAppData.resolve("Prismy"),
+                        cacheDir = localAppData.resolve("Prismy/Cache"),
+                        configDir = appData.resolve("Prismy"),
+                        runtimeDir = path("TEMP", tempDirectory).resolve("Prismy"),
+                    )
+                }
+            }
         }
 
         fun test(root: Path): AppPaths = AppPaths(

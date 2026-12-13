@@ -23,13 +23,31 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import java.io.InputStream
+import io.prismy.core.platform.OperatingSystem
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
+import io.prismy.core.platform.FilePermissions
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+fun defaultMpvExecutable(os: OperatingSystem = OperatingSystem.current()): String {
+    val name = "mpv" + os.executableSuffix
+    val candidates = buildList {
+        System.getProperty("compose.application.resources.dir")?.let { resources ->
+            val base = Path.of(resources)
+            add(base.resolve("bin").resolve(name))
+            base.parent?.resolve("bin")?.resolve(name)?.let(::add)
+        }
+        if (os == OperatingSystem.MACOS) {
+            add(Path.of("/opt/homebrew/bin", name))
+            add(Path.of("/usr/local/bin", name))
+        }
+        add(Path.of(name))
+    }
+    return candidates.firstOrNull { Files.isExecutable(it) }?.toString() ?: name
+}
 
 fun defaultMpvSocketPath(): Path {
     val runtimeDirectory = System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }
@@ -38,7 +56,7 @@ fun defaultMpvSocketPath(): Path {
 }
 
 data class MpvPlayerConfig(
-    val executable: String = "mpv",
+    val executable: String = defaultMpvExecutable(),
     val socketPath: Path = defaultMpvSocketPath(),
     val connectTimeoutMs: Long = 2_000,
     val commandTimeoutMs: Long = 2_000,
@@ -115,7 +133,7 @@ class MpvAudioPlayer(
     private val config: MpvPlayerConfig = MpvPlayerConfig(),
     private val launcher: MpvProcessLauncher = SystemMpvProcessLauncher(),
     private val ipcClientFactory: (Path) -> MpvIpcClient = { path ->
-        UnixSocketMpvIpcClient(path, config.connectTimeoutMs, config.commandTimeoutMs)
+        NamedPipeMpvIpcClient.forCurrentOs(path)
     },
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AudioPlayer {
@@ -295,14 +313,7 @@ class MpvAudioPlayer(
         val socket = config.socketPath
         socket.parent?.let { directory ->
             Files.createDirectories(directory)
-            try {
-                Files.setPosixFilePermissions(
-                    directory,
-                    PosixFilePermissions.fromString("rwx------"),
-                )
-            } catch (_: UnsupportedOperationException) {
-            } catch (_: IOException) {
-            }
+            FilePermissions.restrictToOwner(directory, isDirectory = true)
         }
         try {
             Files.deleteIfExists(socket)

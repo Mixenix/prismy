@@ -1,5 +1,6 @@
 package io.prismy.core.vpn.runtime
 
+import io.prismy.core.platform.OperatingSystem
 import io.prismy.core.vpn.GeoAsset
 import java.nio.file.Files
 import java.nio.file.Path
@@ -13,7 +14,7 @@ import java.nio.file.Path
  * per-user installation directory.
  */
 object XrayInstallationResolver {
-    private const val BINARY_NAME = "xray"
+    private val BINARY_NAME: String get() = "xray" + OperatingSystem.current().executableSuffix
     private const val ASSET_ENV = "XRAY_LOCATION_ASSET"
     private const val BINARY_ENV = "XRAY_BINARY"
     private const val BINARY_PROPERTY = "prismy.xrayBinary"
@@ -29,14 +30,27 @@ object XrayInstallationResolver {
         val projectRoot = (projectDirectory ?: Path.of(System.getProperty("user.dir")))
             .toAbsolutePath()
             .normalize()
+        val os = OperatingSystem.current()
         val candidates = buildList {
             explicitBinary?.let(::add)
             systemProperties[BINARY_PROPERTY]?.takeIf { it.isNotBlank() }?.let { add(Path.of(it)) }
             environment[BINARY_ENV]?.takeIf { it.isNotBlank() }?.let { add(Path.of(it)) }
             binaryOnPath(environment["PATH"])?.let(::add)
+            if (os == OperatingSystem.MACOS) {
+                add(Path.of("/opt/homebrew/bin", BINARY_NAME))
+                add(Path.of("/usr/local/bin", BINARY_NAME))
+            }
             add(projectRoot.resolve("tools").resolve("xray").resolve(BINARY_NAME))
             add(projectRoot.parent?.resolve("tools")?.resolve("xray")?.resolve(BINARY_NAME) ?: return@buildList)
+            System.getProperty("compose.application.resources.dir")?.let { resources ->
+                val base = Path.of(resources)
+                add(base.resolve("bin").resolve(BINARY_NAME))
+                base.parent?.resolve("bin")?.resolve(BINARY_NAME)?.let(::add)
+            }
             add(xdgDataHome(environment, userHome).resolve("prismy").resolve("bin").resolve(BINARY_NAME))
+            if (os == OperatingSystem.WINDOWS) {
+                environment["LOCALAPPDATA"]?.let { add(Path.of(it, "Prismy", "bin", BINARY_NAME)) }
+            }
         }
         val binary = candidates
             .map { it.toAbsolutePath().normalize() }

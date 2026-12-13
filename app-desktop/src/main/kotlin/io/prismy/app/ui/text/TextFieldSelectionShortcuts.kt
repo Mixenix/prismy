@@ -3,6 +3,7 @@ package io.prismy.app.ui.text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -41,7 +42,7 @@ fun cutText(value: TextFieldValue): Pair<TextFieldValue, String>? {
 private enum class EditingShortcut { SELECT_ALL, COPY, PASTE, CUT }
 
 private fun physicalEditingShortcut(event: KeyEvent): EditingShortcut? {
-    if (!event.isCtrlPressed) return null
+    if (!event.isCtrlPressed && !event.isMetaPressed) return null
     val awt = event.nativeKeyEvent as? AwtKeyEvent ?: return null
     return when (awt.keyCode) {
         AwtKeyEvent.VK_A -> EditingShortcut.SELECT_ALL

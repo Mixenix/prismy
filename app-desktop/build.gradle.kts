@@ -10,6 +10,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core-platform"))
     implementation(project(":core-vpn"))
     implementation(project(":core-music"))
     implementation(project(":core-lyrics"))
@@ -44,7 +45,7 @@ compose.desktop {
 
         nativeDistributions {
             packageName = "Prismy"
-            packageVersion = "0.1.0"
+            packageVersion = "1.0.0"
             description = "Prismy — YouTube Music + Happ VPN desktop client"
             vendor = "Prismy"
             modules(
@@ -66,6 +67,16 @@ compose.desktop {
                 menuGroup = "AudioVideo"
                 shortcut = true
             }
+            macOS {
+                iconFile.set(project.file("src/main/resources/icons/prismy.icns"))
+                bundleID = "io.prismy.desktop"
+            }
+            windows {
+                iconFile.set(project.file("src/main/resources/icons/prismy.ico"))
+                menuGroup = "Prismy"
+                shortcut = true
+                upgradeUuid = "9e2d1e7a-6e43-4e62-9f6d-7a4e2c3b1f10"
+            }
         }
     }
 }
@@ -77,10 +88,11 @@ tasks.test {
 tasks.register("prepareRuntimeLauncher") {
     dependsOn("createDistributable")
     doLast {
-        val source = file("${System.getProperty("java.home")}/bin/java")
+        val executableName = if (org.gradle.internal.os.OperatingSystem.current().isWindows) "java.exe" else "java"
+        val source = file("${System.getProperty("java.home")}/bin/$executableName")
         val targetDir = project.file("build/compose/binaries/main/app/Prismy/lib/runtime/bin")
         targetDir.mkdirs()
-        val target = targetDir.resolve("java")
+        val target = targetDir.resolve(executableName)
         source.copyTo(target, overwrite = true)
         target.setExecutable(true, false)
     }

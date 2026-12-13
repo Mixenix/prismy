@@ -22,6 +22,7 @@ dependencyResolutionManagement {
 rootProject.name = "prismy"
 
 include(
+    ":core-platform",
     ":core-vpn",
     ":core-music",
     ":core-lyrics",

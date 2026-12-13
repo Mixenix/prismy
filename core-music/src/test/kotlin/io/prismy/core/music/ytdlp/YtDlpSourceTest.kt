@@ -2,6 +2,7 @@ package io.prismy.core.music.ytdlp
 
 import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.StreamSource
+import io.prismy.core.platform.OperatingSystem
 import io.prismy.core.vpn.ProxyEndpoint
 import io.prismy.core.vpn.ProxyEndpointProvider
 import kotlinx.coroutines.test.runTest
@@ -27,13 +28,20 @@ class YtDlpSourceTest {
     private val provider = ProxyEndpointProvider { endpoint }
 
     private fun script(body: String, path: Path = directory.resolve("yt-dlp")): Path {
-        path.parent?.let(Files::createDirectories)
-        Files.writeString(path, "#!/bin/sh\n$body\n")
-        Files.setPosixFilePermissions(
-            path,
-            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
-        )
-        return path
+        val target = if (OperatingSystem.current() == OperatingSystem.WINDOWS && !path.fileName.toString().endsWith(".exe")) {
+            path.resolveSibling(path.fileName.toString() + ".exe")
+        } else {
+            path
+        }
+        target.parent?.let(Files::createDirectories)
+        Files.writeString(target, "#!/bin/sh\n$body\n")
+        if (OperatingSystem.current() != OperatingSystem.WINDOWS) {
+            Files.setPosixFilePermissions(
+                target,
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
+            )
+        }
+        return target
     }
 
     @Test

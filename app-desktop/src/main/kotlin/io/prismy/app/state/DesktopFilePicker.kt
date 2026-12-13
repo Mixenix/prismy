@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
+import io.prismy.core.platform.OperatingSystem
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -17,11 +18,24 @@ class DesktopFilePicker(
 ) {
     suspend fun pick(title: String): Path? = withContext(Dispatchers.IO) {
         val home = Path.of(System.getProperty("user.home"))
+        val os = OperatingSystem.current()
         val commands = buildList {
-            if (commandExists("kdialog")) {
+            if (os == OperatingSystem.MACOS && commandExists("osascript")) {
+                add(listOf("osascript", "-e", "POSIX path of (choose file with prompt \"$title\")"))
+            }
+            if (os == OperatingSystem.WINDOWS && commandExists("powershell")) {
+                add(
+                    listOf(
+                        "powershell", "-NoProfile", "-Command",
+                        "Add-Type -AssemblyName System.Windows.Forms; \$d=New-Object System.Windows.Forms.OpenFileDialog; " +
+                            "if(\$d.ShowDialog() -eq 'OK'){Write-Output \$d.FileName}",
+                    ),
+                )
+            }
+            if (os == OperatingSystem.LINUX && commandExists("kdialog")) {
                 add(listOf("kdialog", "--getopenfilename", home.toString(), "*.txt *.conf *.json", "--title", title))
             }
-            if (commandExists("zenity")) {
+            if (os == OperatingSystem.LINUX && commandExists("zenity")) {
                 add(listOf("zenity", "--file-selection", "--title=$title", "--filename=$home/"))
             }
         }

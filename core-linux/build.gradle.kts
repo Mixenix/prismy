@@ -7,6 +7,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core-platform"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.dbus.core)
     implementation(libs.dbus.unixsocket)
@@ -20,4 +21,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // D-Bus/MPRIS contracts are Linux-only; other platforms use NoOpMprisService.
+    onlyIf { System.getProperty("os.name").lowercase().contains("linux") }
 }

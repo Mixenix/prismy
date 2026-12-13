@@ -6,10 +6,9 @@ import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
+import io.prismy.core.platform.FilePermissions
 
-internal val POSIX_PERMISSIONS_SUPPORTED: Boolean =
-    FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
+
 
 /** Runs a best-effort filesystem action, ignoring failures such as a vanished or locked file. */
 internal inline fun quietly(block: () -> Unit) {
@@ -20,21 +19,11 @@ internal inline fun quietly(block: () -> Unit) {
 }
 
 internal fun restrictFileToOwner(path: Path) {
-    if (!POSIX_PERMISSIONS_SUPPORTED) return
-    try {
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
-    } catch (_: IOException) {
-    } catch (_: UnsupportedOperationException) {
-    }
+    FilePermissions.restrictToOwner(path, isDirectory = false)
 }
 
 internal fun restrictDirectoryToOwner(path: Path) {
-    if (!POSIX_PERMISSIONS_SUPPORTED) return
-    try {
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
-    } catch (_: IOException) {
-    } catch (_: UnsupportedOperationException) {
-    }
+    FilePermissions.restrictToOwner(path, isDirectory = true)
 }
 
 /**

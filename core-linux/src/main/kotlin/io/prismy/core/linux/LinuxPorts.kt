@@ -15,6 +15,10 @@ interface MprisService {
     suspend fun updatePlaybackStatus(status: MprisPlaybackStatus, positionMicros: Long)
 
     suspend fun updateVolume(volume: Double)
+
+    suspend fun updateLoopStatus(loopStatus: MprisLoopStatus) = Unit
+
+    suspend fun updateShuffle(shuffle: Boolean) = Unit
 }
 
 interface DirectoryPicker {

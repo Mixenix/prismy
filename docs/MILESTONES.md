@@ -472,6 +472,30 @@ core-lyrics 61, core-audio 86, core-linux 37, core-storage 83, cli 9), 0 пад�
 
 ---
 
+## M6 — Кроссплатформенность (Windows + macOS) и GitHub Actions — ВЫПОЛНЕН (ожидает проверки)
+
+1. `core-platform`: `OperatingSystem`, `FilePermissions` (POSIX/ACL), тесты.
+2. `AppPaths`: Linux XDG, macOS Application Support/Caches + короткий `/tmp/prismy-<user>`,
+   Windows APPDATA/LOCALAPPDATA/TEMP; тесты путей.
+3. Права owner-only через единый helper в секретах, xray-временном конфиге, cookies-файле,
+   runtime/data каталогах; Windows ACL + fallback.
+4. Поиск `xray`/`mpv`/`yt-dlp`: `.exe`, Homebrew `/opt/homebrew/bin` и `/usr/local/bin`,
+   `File.pathSeparator`, app-resources/bin и per-user `dataDir/bin`.
+5. `NamedPipeMpvIpcClient` для Windows и выбор Unix/NamedPipe по ОС; тесты выбора транспорта.
+6. MPRIS: `DefaultMprisService` только Linux, `NoOpMprisService` на других ОС.
+7. Platform directory/file pickers, file-manager (`xdg-open`/`open`/`explorer`), Cmd/⌘
+   шорткаты на macOS, AWT clipboard на Win/mac.
+8. Иконки `.ico`/`.icns`, `nativeDistributions` для Linux/macOS/Windows; CI workflow
+   Ubuntu/Windows/macOS, тесты, дистрибутивы, packaged-runtime probe, artifacts/release.
+9. Итог: 471 тест, 0 падений; Linux package/jlink проверка зелёные.
+
+**Результат M6 (2026-12-14):** реализован слой Windows/macOS; Linux-функциональность не
+изменена. Полный live-прогон Windows/macOS в этом окружении невозможен — CI-workflow
+подготовлен; Windows named-pipe и ACL требуют проверки на соответствующих runners.
+**Commit M6 — после проверки.**
+
+---
+
 ## Сводка TDD-ядра по этапам
 
 | Ядро | Этап | Кол-во тест-кейсов (ориентир) |

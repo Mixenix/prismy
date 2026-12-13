@@ -18,7 +18,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
+import io.prismy.core.platform.FilePermissions
 import java.util.concurrent.TimeUnit
 
 class DefaultXrayProcessManager(
@@ -148,16 +148,10 @@ class DefaultXrayProcessManager(
     private fun writeConfig(json: String): Path {
         val directory = runtimeDirectory
         Files.createDirectories(directory)
-        setPermissions(
-            directory,
-            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
-        )
+        FilePermissions.restrictToOwner(directory, isDirectory = true)
         val file = Files.createTempFile(directory, "xray-", ".json")
         Files.writeString(file, json)
-        setPermissions(
-            file,
-            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-        )
+        FilePermissions.restrictToOwner(file)
         file.toFile().deleteOnExit()
         return file
     }
@@ -185,15 +179,6 @@ class DefaultXrayProcessManager(
         }
     }
 
-    private fun setPermissions(path: Path, permissions: Set<PosixFilePermission>) {
-        try {
-            Files.setPosixFilePermissions(path, permissions)
-        } catch (_: UnsupportedOperationException) {
-            // non-POSIX filesystem; Linux deployments are POSIX, keep going
-        } catch (_: java.io.IOException) {
-            // best effort; the temporary file will still be deleted on stop
-        }
-    }
 
     override fun close() {
         stopBlocking()

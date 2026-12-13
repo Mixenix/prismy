@@ -13,6 +13,10 @@ import io.prismy.core.audio.RepeatMode
 import io.prismy.core.audio.StreamCachePort
 import io.prismy.core.linux.DefaultDirectoryPicker
 import io.prismy.core.linux.DefaultMprisService
+import io.prismy.core.linux.MprisService
+import io.prismy.core.linux.NoOpMprisService
+import io.prismy.core.platform.FilePermissions
+import io.prismy.core.platform.OperatingSystem
 import io.prismy.core.linux.DirectoryPicker
 import io.prismy.core.linux.MprisCommandListener
 import io.prismy.core.linux.MprisLoopStatus
@@ -149,7 +153,7 @@ class AppContainer private constructor(
     val musicSettings: MusicClientSettings,
     val offline: DefaultOfflineDownloadManager,
     val directoryPicker: DirectoryPicker,
-    val mpris: DefaultMprisService,
+    val mpris: MprisService,
     val xrayBinary: Path? = null,
     val xrayAssets: Path? = null,
     val ytDlpBinary: Path? = null,
@@ -316,6 +320,9 @@ class AppContainer private constructor(
             Files.createDirectories(paths.cacheDir)
             Files.createDirectories(paths.configDir)
             Files.createDirectories(paths.runtimeDir)
+            FilePermissions.restrictToOwner(paths.dataDir, isDirectory = true)
+            FilePermissions.restrictToOwner(paths.configDir, isDirectory = true)
+            FilePermissions.restrictToOwner(paths.runtimeDir, isDirectory = true)
 
             val database = SqliteDatabase.open(paths.databaseFile).also { it.migrate() }
             val secrets = EncryptedSecretStore(paths.dataDir)
@@ -415,7 +422,12 @@ class AppContainer private constructor(
             )
             val player = MpvAudioPlayer(
                 config = MpvPlayerConfig(
-                    socketPath = paths.runtimeDir.resolve("mpv.sock"),
+                    executable = io.prismy.core.audio.defaultMpvExecutable(),
+                    socketPath = if (OperatingSystem.current() == OperatingSystem.WINDOWS) {
+                        io.prismy.core.audio.NamedPipeMpvIpcClient.pipePathFor(java.util.UUID.randomUUID().toString())
+                    } else {
+                        paths.runtimeDir.resolve("mpv.sock")
+                    },
                     volumePercent = loadedPreferences.audio.volumePercent,
                     speed = loadedPreferences.audio.speed,
                 ),
@@ -436,10 +448,14 @@ class AppContainer private constructor(
                 cacheRoot = { cacheDirectory.currentRoot.value },
                 scope = scope,
             )
-            val mpris = DefaultMprisService(
-                scope = scope,
-                commandListener = AppMprisListener(playback),
-            )
+            val mpris: MprisService = if (OperatingSystem.current() == OperatingSystem.LINUX) {
+                DefaultMprisService(
+                    scope = scope,
+                    commandListener = AppMprisListener(playback),
+                )
+            } else {
+                NoOpMprisService()
+            }
             val prefetcher = DefaultTrackPrefetcher(resolver, scope)
             val container = AppContainer(
                 paths = paths,
@@ -463,7 +479,7 @@ class AppContainer private constructor(
                 imageClient = musicClient,
                 musicSettings = musicSettings,
                 offline = offline,
-                directoryPicker = DefaultDirectoryPicker(),
+                directoryPicker = PlatformDirectoryPicker(),
                 mpris = mpris,
                 xrayBinary = installation?.binary,
                 xrayAssets = installation?.assetDirectory,

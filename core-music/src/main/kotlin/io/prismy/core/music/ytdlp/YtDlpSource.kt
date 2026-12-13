@@ -8,6 +8,8 @@ import io.prismy.core.vpn.ProxyEndpointProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URI
+import io.prismy.core.platform.FilePermissions
+import io.prismy.core.platform.OperatingSystem
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -119,17 +121,7 @@ class YtDlpSource(
 
     private fun writeCookieFile(cookieHeader: String): Path {
         val file = Files.createTempFile("prismy-cookies-", ".txt")
-        try {
-            Files.setPosixFilePermissions(
-                file,
-                setOf(
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-                ),
-            )
-        } catch (_: UnsupportedOperationException) {
-            // non-POSIX filesystem: temp file location still limits access
-        }
+        FilePermissions.restrictToOwner(file)
         val lines = buildList {
             add("# Netscape HTTP Cookie File")
             cookieHeader.split(';').map(String::trim).filter(String::isNotBlank).forEach { pair ->
@@ -169,6 +161,8 @@ class YtDlpSource(
             explicitBinary: Path? = null,
         ): Path? {
             val root = projectRoot.toAbsolutePath().normalize()
+            val os = OperatingSystem.current()
+            val binaryName = "yt-dlp" + os.executableSuffix
             val xdgData = environment["XDG_DATA_HOME"]?.takeIf { it.isNotBlank() }?.let(Path::of)
                 ?: userHome.resolve(".local").resolve("share")
             val candidates = buildList {
@@ -177,10 +171,19 @@ class YtDlpSource(
                 environment["YT_DLP"]?.takeIf { it.isNotBlank() }?.let { add(Path.of(it)) }
                 pathVariable.orEmpty().split(java.io.File.pathSeparator)
                     .filter { it.isNotBlank() }
-                    .forEach { dir -> add(Path.of(dir, "yt-dlp")) }
-                add(root.resolve("tools/yt-dlp/yt-dlp"))
-                root.parent?.resolve("tools/yt-dlp/yt-dlp")?.let(::add)
-                xdgData.resolve("prismy").resolve("bin").resolve("yt-dlp").let(::add)
+                    .forEach { dir -> add(Path.of(dir, binaryName)) }
+                if (os == OperatingSystem.MACOS) {
+                    add(Path.of("/opt/homebrew/bin", binaryName))
+                    add(Path.of("/usr/local/bin", binaryName))
+                }
+                add(root.resolve("tools/yt-dlp/").resolve(binaryName))
+                root.parent?.resolve("tools/yt-dlp/")?.resolve(binaryName)?.let(::add)
+                System.getProperty("compose.application.resources.dir")?.let { resources ->
+                    val base = Path.of(resources)
+                    add(base.resolve("bin").resolve(binaryName))
+                    base.parent?.resolve("bin")?.resolve(binaryName)?.let(::add)
+                }
+                xdgData.resolve("prismy").resolve("bin").resolve(binaryName).let(::add)
             }
             return candidates.map { it.toAbsolutePath().normalize() }.firstOrNull { Files.isExecutable(it) }
         }

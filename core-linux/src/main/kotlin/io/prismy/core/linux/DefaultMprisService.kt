@@ -116,12 +116,12 @@ class DefaultMprisService internal constructor(
         applyVolume(volume, notifyListener = false)
     }
 
-    suspend fun updateLoopStatus(loopStatus: MprisLoopStatus) {
+    override suspend fun updateLoopStatus(loopStatus: MprisLoopStatus) {
         if (!mutate { it.copy(loopStatus = loopStatus) }) return
         emitPropertiesChanged(MprisSpec.PLAYER_INTERFACE, mapOf("LoopStatus" to Variant(loopStatus.dbusValue)))
     }
 
-    suspend fun updateShuffle(shuffle: Boolean) {
+    override suspend fun updateShuffle(shuffle: Boolean) {
         if (!mutate { it.copy(shuffle = shuffle) }) return
         emitPropertiesChanged(MprisSpec.PLAYER_INTERFACE, mapOf("Shuffle" to Variant(shuffle)))
     }

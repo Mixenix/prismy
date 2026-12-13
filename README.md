@@ -4,7 +4,15 @@
 Compose for Desktop, с встроенным **per-app VPN** по подписке Happ (`happ://`) без TUN и
 без root, и с настраиваемой папкой кэша/оффлайна.
 
-Статус: **M0–M5 приняты (Linux v1.0)**, 465 тестов: Compose for Desktop UI, локальные плейлисты, быстрый visionOS-first резолвер и prefetch, аудио-качество, живой gl/hl, автообновление VPN-подписки, локальные MPRIS-обложки, автономный Linux-пакет и установка в KDE.
+Статус: **M0–M5 приняты (Linux v1.0)**, **M6 реализован** (471 тест): Compose for Desktop UI, локальные плейлисты, быстрый visionOS-first резолвер и prefetch, аудио-качество, живой gl/hl, автообновление VPN-подписки, локальные MPRIS-обложки, автономный Linux-пакет и установка в KDE.
+
+Кроссплатформенность:
+- **Linux:** пакет `dist/prismy-linux.tar.gz` / `scripts/install-linux.sh` (готово).
+- **macOS:** `./gradlew :app-desktop:createDistributable` (или `packageDmg`); для mpv/xray:
+  `brew install mpv xray` (Homebrew ищется и при запуске `.app` из Finder).
+- **Windows:** `gradlew.bat :app-desktop:createDistributable` (или `packageMsi`); положите
+  `mpv.exe`, `xray.exe`, `yt-dlp.exe` в `bin/` рядом с Prismy — приложение найдёт их без PATH.
+  CI `.github/workflows/build.yml` собирает артефакты на Ubuntu/Windows/macOS.
 
 Запуск десктоп-приложения:
 

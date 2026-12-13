@@ -250,9 +250,9 @@ fun SettingsScreen(state: AppState, modifier: Modifier = Modifier) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AccentButton("Сменить папку") { state.openCacheDialog() }
                         io.prismy.app.ui.components.Pill("Открыть в файловом менеджере") {
-                            runCatching {
-                                java.awt.Desktop.getDesktop().open(cacheRoot.toFile())
-                            }.onFailure { state.showMessage("Не удалось открыть папку") }
+                            if (!io.prismy.app.PlatformShell.openInFileManager(cacheRoot)) {
+                                state.showMessage("Не удалось открыть папку")
+                            }
                         }
                         io.prismy.app.ui.components.Pill("Очистить автокэш", onClick = state::clearAutoCache)
                     }
