@@ -37,6 +37,10 @@ class DefaultCacheManager(
         entry.takeIf { audioFileExists(it) }
     }
 
+    override suspend fun pinned(): List<CacheEntry> = io {
+        entries.pinned().filter { audioFileExists(it) }
+    }
+
     override suspend fun registerAutoCache(entry: CacheEntry) {
         io {
             requireInsideCache(entry)

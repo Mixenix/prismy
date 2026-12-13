@@ -162,15 +162,27 @@ class YtDlpSource(
         fun locate(
             projectRoot: Path = Path.of(System.getProperty("user.dir")),
             pathVariable: String? = System.getenv("PATH"),
+            environment: Map<String, String> = System.getenv(),
+            systemProperties: Map<String, String> = System.getProperties().stringPropertyNames()
+                .associateWith { System.getProperty(it) },
+            userHome: Path = Path.of(System.getProperty("user.home")),
+            explicitBinary: Path? = null,
         ): Path? {
+            val root = projectRoot.toAbsolutePath().normalize()
+            val xdgData = environment["XDG_DATA_HOME"]?.takeIf { it.isNotBlank() }?.let(Path::of)
+                ?: userHome.resolve(".local").resolve("share")
             val candidates = buildList {
-                System.getenv("YT_DLP")?.takeIf { it.isNotBlank() }?.let { add(Path.of(it)) }
-                add(projectRoot.resolve("tools/yt-dlp/yt-dlp"))
-                pathVariable.orEmpty().split(':')
+                explicitBinary?.let(::add)
+                systemProperties["prismy.ytDlpBinary"]?.takeIf { it.isNotBlank() }?.let { add(Path.of(it)) }
+                environment["YT_DLP"]?.takeIf { it.isNotBlank() }?.let { add(Path.of(it)) }
+                pathVariable.orEmpty().split(java.io.File.pathSeparator)
                     .filter { it.isNotBlank() }
                     .forEach { dir -> add(Path.of(dir, "yt-dlp")) }
+                add(root.resolve("tools/yt-dlp/yt-dlp"))
+                root.parent?.resolve("tools/yt-dlp/yt-dlp")?.let(::add)
+                xdgData.resolve("prismy").resolve("bin").resolve("yt-dlp").let(::add)
             }
-            return candidates.firstOrNull { Files.isExecutable(it) }
+            return candidates.map { it.toAbsolutePath().normalize() }.firstOrNull { Files.isExecutable(it) }
         }
     }
 }

@@ -350,9 +350,11 @@ SessionExpired); `like/unlike` синхронизирует локальные f
 
 ---
 
-## M4b — Compose Desktop UI в стиле Prism + AppContainer
+## M4b — Compose Desktop UI в стиле Prism + AppContainer — ВЫПОЛНЕН
 
-**Цель:** полноценный UI, близкий к Prism; все срезы соединены; постоянно работающий MPRIS.
+**Статус:** реализован; после приёмки — отдельный commit и M5. UI проверен на Wayland/XWayland:
+окно 1280×800 открывается, MPRIS-имя регистрируется на всё время жизни, SIGTERM/закрытие
+не оставляют xray/mpv/сокетов.
 
 1. Тема/палитра: Dark/AMOLED/Light; извлечение доминирующих цветов обложки; анимированный
    градиентный фон; `PrismyTheme`.
@@ -366,6 +368,39 @@ SessionExpired); `like/unlike` синхронизирует локальные f
    постоянно работающий MPRIS (вне CLI-процесса), настройки аккаунта/кэша.
 5. State holders + тесты (без Compose UI): загрузка/main-thread запрет, debounce поиска 120 мс.
 6. Упаковка: `:app-desktop:run`; ручной чек-лист UI.
+
+**Результат M4b (2026-12-13):** 450 тестов (app-desktop 39, core-vpn 82, core-music 53,
+core-lyrics 61, core-audio 86, core-linux 37, core-storage 83, cli 9), 0 падений;
+`./gradlew clean build` — BUILD SUCCESSFUL. Живая проверка: окно 1280×800 на Wayland
+(XWayland/Skiko) открывается, навигация/тема/пустые состояния отрисованы; MPRIS
+`org.mpris.MediaPlayer2.prismy` зарегистрирован постоянно; SIGTERM завершил приложение
+без mpv/xray/сокетов, MPRIS-имя снято. Полный UI-чек-лист — в отчёте M4b.
+
+**Исправления после живой проверки (2026-12-13):**
+- `:app-desktop:run` теперь имеет `workingDir = rootProject.projectDir` и системное свойство
+  `prismy.projectDir`; `XrayInstallationResolver` и `YtDlpSource.locate` ищут
+  setting/`XRAY_BINARY`/`PATH` → `./tools` → `../tools` → `$XDG_DATA_HOME/prismy/bin`.
+  Живой запуск из `scripts/gradlew-local`: cwd корня проекта,
+  `xray=/…/tools/xray/xray`, assets рядом, `yt-dlp=/…/tools/yt-dlp/yt-dlp`, Xray 26.11.9.
+- Модальные окна VPN/аккаунта/кэша — in-window слой (scrim и карточка — соседи в `Box`,
+  без `DialogWindow`/Popup); карточка перехватывает клики, чтобы кнопки не проваливались
+  в scrim. Черновики живут в `AppState` (`ImportDrafts` на `StateFlow<String>`), основные
+  поля — стандартные `OutlinedTextField(value, onValueChange)`, высота `heightIn`, `maxLines=4`;
+  кастомного `onPreviewKeyEvent`/`OutputTransformation` в них больше нет. В обоих полях
+  импорта есть «Вставить из буфера»/«Очистить»; чтение буфера — `DesktopClipboard`
+  (AWT string/best text flavor → `wl-paste` → Klipper `qdbus6`) с пользовательской ошибкой,
+  без логирования содержимого. VPN также импортируется из файла через kdialog/zenity/AWT picker.
+- AccountDialog: открытие/закрытие идёт через `AccountSessionController`; повторный клик
+  по бейджу не вызывает `logout` (выход — только явная кнопка), тест
+  `AccountDialogSessionTest` проверяет сохранение `Authenticated`.
+- В `:app-desktop` включён `kotlin.serialization`; `AppSubscriptionCacheTest` реально
+  сохраняет/читает подписку через `EncryptedSecretStore`, сгенерирован
+  `AppSubscriptionCache$Payload$$serializer`.
+- Тема: нейтральный графит `#0B0B0E`/`#141419`/`#1C1C23`/`#2A2A35`, AMOLED `#000000`/`#101014`,
+  белый акцент `#F5F5F7`, серый `#A1A1AA`, красный индикатор `#FF4E45`; динамическая палитра
+  зажимается по WCAG AA. Глобальный `LocalContentColor = onBackground` устраняет чёрный
+  текст на тёмном фоне, snackbar — `#22222B` с белым текстом. Чистый build без warnings,
+  `scripts/gradlew-local test` — 450 тестов.
 
 **Acceptance M4b:** приложение запускается, поиск/воспроизведение/текст/очередь работают
 в UI; VPN-пилюля переключает локации; настройки меняют папку кэша; тема/палитра меняются

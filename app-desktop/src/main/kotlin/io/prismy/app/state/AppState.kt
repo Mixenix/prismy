@@ -1,0 +1,737 @@
+@file:Suppress("UNUSED_EXPRESSION", "UNUSED_VALUE", "UNNECESSARY_NOT_NULL_ASSERTION")
+
+package io.prismy.app.state
+
+import io.prismy.app.AppContainer
+import io.prismy.app.clipboard.DesktopClipboard
+import io.prismy.app.AppTheme
+import io.prismy.app.AudioPreferences
+import io.prismy.app.UiPreferences
+import io.prismy.app.VpnRestoreMode
+import io.prismy.core.audio.PlaybackQueue
+import io.prismy.core.audio.PlaybackStatus
+import io.prismy.core.audio.RepeatMode
+import io.prismy.core.lyrics.Lyrics
+import io.prismy.core.lyrics.LyricsQuery
+import io.prismy.core.music.AlbumPage
+import io.prismy.core.music.ArtistPage
+import io.prismy.core.music.AudioQuality
+import io.prismy.core.music.PlaylistPage
+import io.prismy.core.music.HomeSection
+import io.prismy.core.music.MediaItem
+import io.prismy.core.music.Playlist
+import io.prismy.core.music.SearchFilter
+import io.prismy.core.music.Track
+import io.prismy.core.storage.CacheEntry
+import io.prismy.core.storage.CacheMigrationAction
+import io.prismy.core.storage.CacheMigrationResult
+import io.prismy.core.storage.CacheStats
+import io.prismy.core.storage.DownloadState
+import io.prismy.core.storage.HistoryEntry
+import io.prismy.core.storage.OfflineDownload
+import io.prismy.core.storage.PlaylistRecord
+import io.prismy.core.vpn.LocationPing
+import io.prismy.core.vpn.VpnState
+import io.prismy.core.music.auth.GoogleAccountStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+enum class AppDestination(val label: String) {
+    HOME("Главная"),
+    SEARCH("Поиск"),
+    LIBRARY("Библиотека"),
+    OFFLINE("Оффлайн"),
+    SETTINGS("Настройки"),
+}
+
+enum class NowPlayingTab { LYRICS, QUEUE }
+
+sealed interface DetailTarget {
+    data class Album(val id: String, val title: String? = null) : DetailTarget
+    data class Artist(val id: String, val title: String? = null) : DetailTarget
+    data class Playlist(val id: String, val title: String? = null) : DetailTarget
+}
+
+sealed interface DetailContent {
+    data class Album(val page: AlbumPage) : DetailContent
+    data class Artist(val page: ArtistPage) : DetailContent
+    data class Playlist(val page: PlaylistPage) : DetailContent
+}
+
+sealed interface LoadState<out T> {
+    data object Loading : LoadState<Nothing>
+    data class Ready<T>(val value: T) : LoadState<T>
+    data class Failed(val message: String) : LoadState<Nothing>
+}
+
+data class LibraryUi(
+    val favorites: List<Track> = emptyList(),
+    val playlists: List<PlaylistRecord> = emptyList(),
+    val accountPlaylists: List<Playlist> = emptyList(),
+    val history: List<HistoryEntry> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * UI state holder: one place for screen state and user intents. It deliberately keeps raw
+ * cookies/URLs out of its state; only redacted account status and user-facing messages live here.
+ */
+class AppState(
+    val container: AppContainer,
+    val clipboard: DesktopClipboard = DesktopClipboard(),
+) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val drafts = ImportDrafts()
+    val filePicker = DesktopFilePicker()
+    val search = SearchController(
+        scope = scope,
+        search = { query, filter -> container.music.repository.search(query, filter) },
+        suggest = { query -> container.music.api.suggestions(query) },
+    )
+
+    private val mutableDestination = MutableStateFlow(AppDestination.HOME)
+    val destination: StateFlow<AppDestination> = mutableDestination.asStateFlow()
+
+    private val mutableHome = MutableStateFlow<LoadState<List<HomeSection>>>(LoadState.Loading)
+    val home: StateFlow<LoadState<List<HomeSection>>> = mutableHome.asStateFlow()
+
+    private val mutableLibrary = MutableStateFlow(LibraryUi(loading = true))
+    val library: StateFlow<LibraryUi> = mutableLibrary.asStateFlow()
+
+    private val mutablePreferences = MutableStateFlow(container.currentPreferences)
+    val preferences: StateFlow<UiPreferences> = mutablePreferences.asStateFlow()
+
+    val accountSession = AccountSessionController(container.accountStore)
+    val account: StateFlow<GoogleAccountStatus> = accountSession.status
+
+    private val mutablePings = MutableStateFlow<Map<String, Long?>>(emptyMap())
+    val pings: StateFlow<Map<String, Long?>> = mutablePings.asStateFlow()
+    private val mutablePinging = MutableStateFlow(false)
+    val pinging: StateFlow<Boolean> = mutablePinging.asStateFlow()
+
+    private val mutableCacheStats = MutableStateFlow<CacheStats?>(null)
+    val cacheStats: StateFlow<CacheStats?> = mutableCacheStats.asStateFlow()
+    private val mutableCacheAvailable = MutableStateFlow(true)
+    val cacheAvailable: StateFlow<Boolean> = mutableCacheAvailable.asStateFlow()
+    private val mutablePinned = MutableStateFlow<List<CacheEntry>>(emptyList())
+    val pinned: StateFlow<List<CacheEntry>> = mutablePinned.asStateFlow()
+
+    val downloads: StateFlow<List<OfflineDownload>> = container.offline.downloads
+    val playback = container.playback.playbackState
+    val queue: StateFlow<PlaybackQueue> = container.playback.queue
+    private val mutableLyrics = MutableStateFlow<LoadState<Lyrics?>>(LoadState.Ready(null))
+    val lyrics: StateFlow<LoadState<Lyrics?>> = mutableLyrics.asStateFlow()
+    private val mutableFavorite = MutableStateFlow(false)
+    val favorite: StateFlow<Boolean> = mutableFavorite.asStateFlow()
+    private val mutableFavoriteIds = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteIds: StateFlow<Set<String>> = mutableFavoriteIds.asStateFlow()
+
+    private val mutableNowPlayingOpen = MutableStateFlow(false)
+    val nowPlayingOpen: StateFlow<Boolean> = mutableNowPlayingOpen.asStateFlow()
+    private val mutableNowPlayingTab = MutableStateFlow(NowPlayingTab.LYRICS)
+    val nowPlayingTab: StateFlow<NowPlayingTab> = mutableNowPlayingTab.asStateFlow()
+
+    val accountDialog: StateFlow<Boolean> = accountSession.dialogOpen
+    private val mutableVpnDialog = MutableStateFlow(false)
+    val vpnDialog: StateFlow<Boolean> = mutableVpnDialog.asStateFlow()
+    private val mutableCacheDialog = MutableStateFlow(false)
+    val cacheDialog: StateFlow<Boolean> = mutableCacheDialog.asStateFlow()
+    private val mutableQueueOpen = MutableStateFlow(false)
+    val queueOpen: StateFlow<Boolean> = mutableQueueOpen.asStateFlow()
+
+    private val mutableDetail = MutableStateFlow<DetailTarget?>(null)
+    val detail: StateFlow<DetailTarget?> = mutableDetail.asStateFlow()
+    private val mutableDetailContent = MutableStateFlow<LoadState<DetailContent>>(LoadState.Loading)
+    val detailContent: StateFlow<LoadState<DetailContent>> = mutableDetailContent.asStateFlow()
+
+    /** Set by the search/cookie fields so the window-level Space shortcut stays out of text. */
+    @Volatile
+    var textInputFocused: Boolean = false
+
+    private val mutableMessage = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = mutableMessage.asStateFlow()
+
+    val vpnState: StateFlow<VpnState> = container.vpn.state
+    val locations = container.vpn.locations
+    val subscription = container.vpn.subscription
+    val cacheRoot: StateFlow<java.nio.file.Path> = container.cacheDirectory.currentRoot
+
+    fun initialize() {
+        val current = container.currentPreferences
+        mutablePreferences.value = current
+        accountSession.refresh()
+        observePlayer()
+        observeDownloads()
+        refreshHome()
+        refreshLibrary()
+        refreshCache()
+    }
+
+    fun navigate(destination: AppDestination) {
+        mutableDestination.value = destination
+    }
+
+    fun openAlbum(id: String, title: String? = null) = openDetail(DetailTarget.Album(id, title))
+
+    fun openArtist(id: String, title: String? = null) = openDetail(DetailTarget.Artist(id, title))
+
+    fun openPlaylist(id: String, title: String? = null) = openDetail(DetailTarget.Playlist(id, title))
+
+    fun openDetail(target: DetailTarget) {
+        mutableDetail.value = target
+        mutableDetailContent.value = LoadState.Loading
+        scope.launch {
+            val result = runCatching {
+                when (target) {
+                    is DetailTarget.Album -> DetailContent.Album(container.music.api.album(target.id))
+                    is DetailTarget.Artist -> DetailContent.Artist(container.music.api.artist(target.id))
+                    is DetailTarget.Playlist -> DetailContent.Playlist(container.music.api.playlist(target.id))
+                }
+            }
+            mutableDetailContent.value = result.fold(
+                onSuccess = { LoadState.Ready(it) },
+                onFailure = { LoadState.Failed(it.userMessage("Не удалось открыть страницу")) },
+            )
+        }
+    }
+
+    fun closeDetail() {
+        mutableDetail.value = null
+    }
+
+    fun openMediaItem(item: MediaItem) {
+        when (item) {
+            is MediaItem.Song -> play(item.track)
+            is MediaItem.AlbumRef -> openAlbum(item.album.id, item.album.title)
+            is MediaItem.ArtistRef -> openArtist(item.artist.id, item.artist.name)
+            is MediaItem.PlaylistRef -> openPlaylist(item.playlist.id, item.playlist.title)
+        }
+    }
+
+    fun refreshHome() {
+        mutableHome.value = LoadState.Loading
+        scope.launch {
+            runCatching { container.music.repository.home() }
+                .onSuccess { mutableHome.value = LoadState.Ready(it) }
+                .onFailure {
+                    mutableHome.value = LoadState.Failed(it.userMessage("Не удалось загрузить главную"))
+                }
+        }
+    }
+
+    fun refreshLibrary() {
+        mutableLibrary.value = mutableLibrary.value.copy(loading = true, error = null)
+        scope.launch {
+            val favorites = runCatching { container.library.favorites() }.getOrDefault(emptyList())
+            val localPlaylists = runCatching { container.library.playlists() }.getOrDefault(emptyList())
+            val history = runCatching { container.library.history() }.getOrDefault(emptyList())
+            val accountPlaylists = if (account.value is GoogleAccountStatus.Authenticated) {
+                runCatching { container.music.api.userPlaylists() }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            mutableFavoriteIds.value = favorites.mapTo(HashSet()) { it.videoId }
+            mutableLibrary.value = LibraryUi(
+                favorites = favorites,
+                playlists = localPlaylists,
+                accountPlaylists = accountPlaylists,
+                history = history,
+                loading = false,
+            )
+        }
+    }
+
+    fun refreshCache() {
+        scope.launch {
+            runCatching { container.cache.stats() }.onSuccess { mutableCacheStats.value = it }
+            runCatching { container.cache.pinned() }.onSuccess { mutablePinned.value = it }
+            mutableCacheAvailable.value = runCatching {
+                container.cacheDirectory.inspect(cacheRoot.value).writable
+            }.getOrDefault(false)
+        }
+    }
+
+    fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
+        if (tracks.isEmpty()) return
+        val track = tracks[startIndex.coerceIn(tracks.indices)]
+        scope.launch {
+            runCatching {
+                container.playback.setQueue(tracks, tracks.indexOf(track).coerceAtLeast(0))
+                container.playback.playNow(track)
+                runCatching { container.library.recordPlay(track) }
+            }.onFailure { showMessage(it.userMessage("Не удалось воспроизвести очередь")) }
+        }
+    }
+
+    fun play(track: Track, context: List<Track>? = null) {
+        scope.launch {
+            runCatching {
+                if (context != null && context.isNotEmpty()) {
+                    val index = context.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
+                    container.playback.setQueue(context, index)
+                }
+                container.playback.playNow(track)
+                runCatching { container.library.recordPlay(track) }
+            }.onFailure { showMessage(it.userMessage("Не удалось воспроизвести трек")) }
+        }
+    }
+
+    fun togglePlayPause() = action("Управление воспроизведением недоступно") {
+        container.playback.togglePlayPause()
+    }
+
+    fun next() = action("Следующий трек недоступен") { container.playback.next() }
+    fun previous() = action("Предыдущий трек недоступен") { container.playback.previous() }
+    fun seekTo(positionMs: Long) = action("Перемотка недоступна") {
+        container.playback.seekTo(positionMs.coerceAtLeast(0))
+    }
+
+    fun setVolume(percent: Int) {
+        val value = percent.coerceIn(0, 100)
+        action("Громкость недоступна") { container.playback.setVolume(value) }
+        updateAudioPrefs { it.copy(volumePercent = value) }
+    }
+
+    fun toggleRepeat() {
+        val next = when (queue.value.repeatMode) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        action("Режим повтора недоступен") { container.playback.setRepeatMode(next) }
+    }
+
+    fun toggleShuffle() = action("Перемешивание недоступно") {
+        container.playback.setShuffle(!queue.value.shuffleEnabled)
+    }
+
+    fun playRadio(track: Track) {
+        scope.launch {
+            runCatching { container.music.api.radio(track.videoId) }
+                .onSuccess { radio ->
+                    if (radio.isNotEmpty()) playQueue(listOf(track) + radio)
+                    else showMessage("Радио для этого трека пустое")
+                }
+                .onFailure { showMessage(it.userMessage("Не удалось построить радио")) }
+        }
+    }
+
+    fun removeFromQueue(videoId: String) {
+        val current = queue.value
+        val index = current.items.indexOfFirst { it.videoId == videoId }
+        if (index < 0) return
+        val remaining = current.items.filterIndexed { itemIndex, _ -> itemIndex != index }
+        val wasCurrent = index == current.currentIndex
+        val nextIndex = if (remaining.isEmpty()) -1 else when {
+            index < current.currentIndex -> current.currentIndex - 1
+            index == current.currentIndex -> current.currentIndex.coerceAtMost(remaining.lastIndex)
+            else -> current.currentIndex
+        }
+        scope.launch {
+            ignoreSuspend {
+                if (remaining.isEmpty()) {
+                    container.playback.stop()
+                    container.playback.setQueue(emptyList(), -1)
+                } else {
+                    container.playback.setQueue(remaining, nextIndex)
+                    if (wasCurrent) container.playback.playNow(remaining[nextIndex])
+                }
+            }
+        }
+    }
+
+    fun moveInQueue(fromIndex: Int, toIndex: Int) {
+        val current = queue.value
+        if (fromIndex !in current.items.indices || toIndex !in current.items.indices || fromIndex == toIndex) return
+        val mutable = current.items.toMutableList()
+        val item = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, item)
+        val currentTrack = current.current
+        val nextIndex = currentTrack?.let { track -> mutable.indexOfFirst { it.videoId == track.videoId } } ?: -1
+        scope.launch { ignoreSuspend { container.playback.setQueue(mutable, nextIndex) } }
+    }
+
+    fun toggleFavorite(track: Track) {
+        scope.launch {
+            val target = !mutableFavorite.value
+            ignoreSuspend { container.library.setFavorite(track, target) }
+            mutableFavorite.value = target
+            mutableFavoriteIds.value = mutableFavoriteIds.value.toMutableSet().apply {
+                if (target) add(track.videoId) else remove(track.videoId)
+            }
+            if (account.value is GoogleAccountStatus.Authenticated) {
+                val remote = runCatching { container.music.api.setLiked(track.videoId, target) }.getOrDefault(false)
+                if (!remote) showMessage("Локально сохранено; YouTube Music не подтвердил лайк")
+            }
+            refreshLibrary()
+        }
+    }
+
+    fun isFavorite(track: Track?) {
+        if (track == null) {
+            mutableFavorite.value = false
+            return
+        }
+        scope.launch {
+            mutableFavorite.value = runCatching { container.library.isFavorite(track.videoId) }.getOrDefault(false)
+        }
+    }
+
+    fun download(track: Track) {
+        scope.launch {
+            runCatching { container.offline.enqueue(listOf(track)) }
+                .onSuccess { showMessage("Добавлено в очередь загрузки") }
+                .onFailure { showMessage(it.userMessage("Не удалось начать загрузку")) }
+        }
+    }
+
+    fun playLocalPlaylist(playlist: PlaylistRecord) {
+        scope.launch {
+            val tracks = runCatching { container.library.playlistTracks(playlist.id) }.getOrDefault(emptyList())
+            if (tracks.isNotEmpty()) {
+                container.playback.setQueue(tracks, 0)
+                ignoreSuspend { container.playback.playNow(tracks.first()) }
+            } else {
+                showMessage("В плейлисте пока нет треков")
+            }
+        }
+    }
+
+    fun downloadAll(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        scope.launch {
+            runCatching { container.offline.enqueue(tracks) }
+                .onSuccess { showMessage("В очередь добавлено треков: ${tracks.size}") }
+                .onFailure { showMessage(it.userMessage("Не удалось начать загрузку")) }
+        }
+    }
+
+    fun playCached(entry: CacheEntry) {
+        val track = Track(
+            videoId = entry.videoId,
+            title = entry.title,
+            artists = listOf(entry.artist).filter { it.isNotBlank() },
+            durationSeconds = entry.durationMs?.let { (it / 1000).toInt() },
+        )
+        play(track)
+    }
+
+    fun unpin(entry: CacheEntry) {
+        scope.launch {
+            runCatching { container.cache.unpin(entry.videoId) }
+                .onSuccess { refreshCache(); showMessage("Трек снят с оффлайн") }
+        }
+    }
+
+    fun cancelDownload(videoId: String) {
+        scope.launch { ignoreSuspend { container.offline.cancel(videoId) } }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun pingAll() {
+        if (mutablePinging.value) return
+        mutablePinging.value = true
+        scope.launch {
+            val results = runCatching { container.vpn.pingLocations() }.getOrDefault(emptyList())
+            mutablePings.value = results.associate { it.locationId to it.latencyMs }
+            mutablePinging.value = false
+        }
+    }
+
+    fun connect(locationId: String) {
+        scope.launch {
+            VpnActions.select(container.vpn, locationId)
+                .onSuccess { saveVpnMode(VpnRestoreMode.PROXIED, locationId) }
+                .onFailure { showMessage(it.userMessage("Не удалось подключиться к локации")) }
+        }
+    }
+
+    fun useDirect() {
+        scope.launch {
+            VpnActions.direct(container.vpn)
+                .onSuccess { saveVpnMode(VpnRestoreMode.DIRECT, null) }
+                .onFailure { showMessage(it.userMessage("Не удалось перейти в Direct")) }
+        }
+    }
+
+    fun importVpnLink(raw: String, onDone: (Boolean) -> Unit = {}) {
+        if (raw.isBlank()) return
+        scope.launch {
+            runCatching { container.vpn.importLink(raw.trim()) }
+                .onSuccess {
+                    showMessage("Подписка импортирована: ${it.metadata.title ?: "без названия"}")
+                    mutableVpnDialog.value = false
+                    onDone(true)
+                }
+                .onFailure {
+                    showMessage(it.userMessage("Не удалось импортировать ссылку"))
+                    onDone(false)
+                }
+        }
+    }
+
+    fun refreshSubscription() {
+        scope.launch {
+            runCatching { container.vpn.refreshSubscription() }
+                .onSuccess { showMessage("Подписка обновлена") }
+                .onFailure { showMessage(it.userMessage("Не удалось обновить подписку")) }
+        }
+    }
+
+    fun importCookies(raw: String, onDone: (Boolean) -> Unit = {}) {
+        if (raw.isBlank()) return
+        scope.launch {
+            val result = container.importCookies(raw)
+            result.onSuccess {
+                accountSession.refresh()
+                accountSession.closeDialog()
+                showMessage("Аккаунт подключён: $it")
+                refreshLibrary()
+                onDone(true)
+            }.onFailure {
+                showMessage(it.userMessage("Cookies не приняты"))
+                onDone(false)
+            }
+        }
+    }
+
+    fun logoutAccount() {
+        scope.launch {
+            container.logoutAccount()
+            accountSession.refresh()
+            showMessage("Аккаунт отключён")
+            refreshLibrary()
+        }
+    }
+
+    fun setTheme(theme: AppTheme) {
+        mutablePreferences.value = mutablePreferences.value.copy(theme = theme)
+        scope.launch { container.preferences.saveTheme(theme) }
+    }
+
+    fun setDynamicColors(enabled: Boolean) {
+        mutablePreferences.value = mutablePreferences.value.copy(dynamicColors = enabled)
+        scope.launch { container.preferences.saveDynamicColors(enabled) }
+    }
+
+    fun saveRegion(gl: String, hl: String) {
+        val normalizedGl = gl.uppercase().filter(Char::isLetter).take(2).ifBlank { "US" }
+        val normalizedHl = hl.lowercase().filter(Char::isLetter).take(5).ifBlank { "en" }
+        mutablePreferences.value = mutablePreferences.value.copy(gl = normalizedGl, hl = normalizedHl)
+        scope.launch {
+            container.preferences.saveRegion(normalizedGl, normalizedHl)
+            showMessage("Регион сохранён; применится после перезапуска")
+        }
+    }
+
+    fun saveCacheLimit(bytes: Long) {
+        mutablePreferences.value = mutablePreferences.value.copy(cacheLimitBytes = bytes)
+        scope.launch {
+            container.preferences.saveCacheLimit(bytes)
+            container.cache.enforceAutoCacheLimit()
+        }
+    }
+
+    fun setAutoCacheEnabled(enabled: Boolean) {
+        mutablePreferences.value = mutablePreferences.value.copy(autoCacheEnabled = enabled)
+        scope.launch { container.preferences.saveAutoCache(enabled) }
+    }
+
+    fun setForceProxyAll(enabled: Boolean) {
+        mutablePreferences.value = mutablePreferences.value.copy(forceProxyAll = enabled)
+        scope.launch { container.preferences.saveForceProxyAll(enabled) }
+    }
+
+    fun setPlaybackSpeed(speed: Double) {
+        val value = speed.coerceIn(0.5, 2.0)
+        action("Скорость воспроизведения недоступна") { container.audioEngine.setSpeed(value) }
+        updateAudioPrefs { it.copy(speed = value) }
+    }
+
+    fun setPlaybackPitch(pitch: Double) {
+        val value = pitch.coerceIn(0.5, 2.0)
+        action("Питч недоступен") { container.audioEngine.setPitch(value) }
+        updateAudioPrefs { it.copy(pitch = value) }
+    }
+
+    fun setNormalization(enabled: Boolean) {
+        action("Нормализация недоступна") { container.audioEngine.setNormalization(enabled) }
+        updateAudioPrefs { it.copy(normalizationEnabled = enabled) }
+    }
+
+    fun applyEqualizer(enabled: Boolean, bands: List<Pair<Int, Float>>) {
+        updateAudioPrefs { it.copy(equalizerEnabled = enabled, equalizerBands = bands) }
+        val settings = container.preferences.equalizerSettings(
+            mutablePreferences.value.audio.copy(equalizerEnabled = enabled, equalizerBands = bands),
+        )
+        action("Эквалайзер недоступен") { container.audioEngine.setEqualizer(settings) }
+    }
+
+    fun setAudioQuality(quality: AudioQuality) {
+        mutablePreferences.value = mutablePreferences.value.copy(audioQuality = quality)
+        scope.launch { container.preferences.saveAudioQuality(quality) }
+    }
+
+    fun updateAudioPrefs(transform: (AudioPreferences) -> AudioPreferences) {
+        val updated = transform(mutablePreferences.value.audio)
+        mutablePreferences.value = mutablePreferences.value.copy(audio = updated)
+        scope.launch { container.preferences.saveAudio(updated) }
+    }
+
+    suspend fun changeCacheDirectory(action: CacheMigrationAction, onProgress: (Int) -> Unit): CacheMigrationResult {
+        val picked = container.directoryPicker.pickDirectory("Выберите папку кэша", cacheRoot.value)
+        val selected = picked.selectedPath ?: return CacheMigrationResult.Failure("Выбор папки отменён")
+        val result = container.migrateCache(selected, action) { progress ->
+            val percent = if (progress.totalBytes > 0) {
+                ((progress.copiedBytes * 100) / progress.totalBytes).toInt()
+            } else {
+                0
+            }
+            onProgress(percent.coerceIn(0, 100))
+        }
+        refreshCache()
+        return result
+    }
+
+    fun clearAutoCache() {
+        scope.launch {
+            runCatching { container.cache.clearAutoCache(); container.cache.clearTemporaryFiles() }
+                .onSuccess { refreshCache(); showMessage("Автокэш очищен") }
+                .onFailure { showMessage(it.userMessage("Не удалось очистить кэш")) }
+        }
+    }
+
+    fun openNowPlaying(tab: NowPlayingTab = NowPlayingTab.LYRICS) {
+        mutableNowPlayingTab.value = tab
+        mutableNowPlayingOpen.value = true
+    }
+
+    fun closeNowPlaying() {
+        mutableNowPlayingOpen.value = false
+    }
+
+    fun setNowPlayingTab(tab: NowPlayingTab) {
+        mutableNowPlayingTab.value = tab
+    }
+
+    fun openAccountDialog() {
+        accountSession.openDialog()
+    }
+
+    fun closeAccountDialog() {
+        accountSession.closeDialog()
+        textInputFocused = false
+        drafts.clearCookies()
+    }
+
+    fun openVpnDialog() {
+        mutableVpnDialog.value = true
+    }
+
+    fun closeVpnDialog() {
+        mutableVpnDialog.value = false
+        textInputFocused = false
+    }
+
+    fun openCacheDialog() {
+        mutableCacheDialog.value = true
+    }
+
+    fun closeCacheDialog() {
+        mutableCacheDialog.value = false
+        textInputFocused = false
+    }
+
+    fun toggleQueue() {
+        mutableQueueOpen.value = !mutableQueueOpen.value
+    }
+
+    fun showMessage(text: String) {
+        mutableMessage.value = text
+    }
+
+    fun clearMessage() {
+        mutableMessage.value = null
+    }
+
+    fun close() {
+        drafts.clearAllSensitive()
+        search.close()
+        scope.cancel()
+    }
+
+    private fun saveVpnMode(mode: VpnRestoreMode, locationId: String?) {
+        scope.launch { container.preferences.saveVpnRestore(mode, locationId) }
+        mutablePreferences.value = mutablePreferences.value.copy(
+            vpnRestoreMode = mode,
+            lastLocationId = locationId,
+        )
+    }
+
+    private fun observePlayer() {
+        scope.launch {
+            container.playback.playbackState
+                .map { it.track }
+                .distinctUntilChanged()
+                .collect { track ->
+                    isFavorite(track)
+                    if (track == null) {
+                        mutableLyrics.value = LoadState.Ready(null)
+                        return@collect
+                    }
+                    mutableLyrics.value = LoadState.Loading
+                    val result = runCatching {
+                        container.lyrics.find(
+                            LyricsQuery(
+                                videoId = track.videoId,
+                                title = track.title,
+                                artist = track.artistLine,
+                                album = track.album,
+                                durationSeconds = track.durationSeconds,
+                            ),
+                        )
+                    }
+                    mutableLyrics.value = result.fold(
+                        onSuccess = { LoadState.Ready(it) },
+                        onFailure = { LoadState.Failed(it.userMessage("Текст недоступен")) },
+                    )
+                }
+        }
+    }
+
+    private fun observeDownloads() {
+        scope.launch {
+            container.offline.downloads.collect { list ->
+                if (list.any { it.state == DownloadState.COMPLETED }) refreshCache()
+                if (list.any { it.state == DownloadState.FAILED }) {
+                    list.firstOrNull { it.state == DownloadState.FAILED }?.error?.let(::showMessage)
+                }
+            }
+        }
+    }
+
+    private fun action(failureMessage: String, block: suspend () -> Unit) {
+        scope.launch {
+            runCatching { block() }.onFailure { showMessage(failureMessage) }
+        }
+    }
+
+    private fun Throwable.userMessage(fallback: String): String =
+        message?.takeIf { it.isNotBlank() }?.take(180) ?: fallback
+
+    private suspend fun ignoreSuspend(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (_: Throwable) {
+        }
+    }
+}

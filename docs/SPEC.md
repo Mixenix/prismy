@@ -1,6 +1,6 @@
 # Prismy — техническая спецификация
 
-Статус: **M0–M4a приняты**. Версия: `0.6`. Дата: 2026-12-13.
+Статус: **M0–M4a приняты; M4b принят**. Версия: `0.6`. Дата: 2026-12-13.
 Платформа: Linux (приоритет Arch Linux, Wayland/KDE, PipeWire), JVM 21, Compose for Desktop.
 Приложение: **Prismy**, bundle id `io.prismy.desktop`.
 

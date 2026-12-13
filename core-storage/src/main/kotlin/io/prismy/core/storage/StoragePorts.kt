@@ -19,6 +19,8 @@ interface CacheDirectoryProvider {
 interface CacheManager {
     suspend fun find(videoId: String): CacheEntry?
 
+    suspend fun pinned(): List<CacheEntry>
+
     suspend fun registerAutoCache(entry: CacheEntry)
 
     suspend fun pinOffline(entry: CacheEntry)

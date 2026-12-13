@@ -13,6 +13,16 @@ internal data class CacheTotals(
 
 internal class CacheEntryDao(private val database: Database) {
 
+    fun pinned(): List<CacheEntry> = database.withConnection { connection ->
+        connection.prepareStatement("$SELECT_ENTRIES WHERE pinned_offline = 1 ORDER BY last_accessed_at DESC, video_id ASC").use { statement ->
+            statement.executeQuery().use { rows ->
+                buildList {
+                    while (rows.next()) add(readEntry(rows))
+                }
+            }
+        }
+    }
+
     fun find(videoId: String): CacheEntry? = database.withConnection { connection ->
         connection.prepareStatement("$SELECT_ENTRIES WHERE video_id = ?").use { statement ->
             statement.setString(1, videoId)
