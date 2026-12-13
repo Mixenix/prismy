@@ -7,6 +7,7 @@ import io.prismy.core.vpn.StoredSubscription
 import io.prismy.core.vpn.Subscription
 import io.prismy.core.vpn.SubscriptionCache
 import io.prismy.core.vpn.SubscriptionDecryptor
+import io.prismy.core.vpn.SubscriptionError
 import io.prismy.core.vpn.SubscriptionFetcher
 import io.prismy.core.vpn.SubscriptionParser
 import io.prismy.core.vpn.SubscriptionService
@@ -65,7 +66,14 @@ class DefaultSubscriptionService(
     }
 
     private suspend fun fetchAndParse(url: String, sourceUrl: String): Subscription {
-        val response = fetcher.fetch(url)
+        val response = try {
+            fetcher.fetch(url)
+        } catch (error: SubscriptionError.HttpStatusFailure) {
+            if (error.statusCode == 401 || error.statusCode == 403 || error.statusCode == 410) {
+                throw SubscriptionError.KeyExpired()
+            }
+            throw error
+        }
         val plainBody = decryptor.decrypt(response, HappUrls.keyIdFrom(url))
         if (DecoyDetector.isDecoy(plainBody)) throw ImportError.DecoyDetected()
         val subscription = parser.parse(plainBody, response.headers)

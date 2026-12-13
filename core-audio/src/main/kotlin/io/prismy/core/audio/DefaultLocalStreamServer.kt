@@ -2,6 +2,7 @@ package io.prismy.core.audio
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.ResolvedStream
 import io.prismy.core.music.StreamResolver
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,9 @@ class DefaultLocalStreamServer(
     private val cache: StreamCachePort = NoOpStreamCachePort(),
     private val config: StreamServerConfig = StreamServerConfig(),
 ) : LocalStreamServer {
+    /** Selected quality; wired by the composition root so the server resolves the same quality. */
+    @Volatile
+    var audioQualityProvider: () -> AudioQuality = { AudioQuality.STANDARD }
 
     private val sessions = ConcurrentHashMap<String, StreamSession>()
     private val sessionCreation = Any()
@@ -468,7 +472,7 @@ class DefaultLocalStreamServer(
         return null
     }
 
-    private fun resolveBlocking(videoId: String): ResolvedStream = runBlocking { resolver.resolve(videoId) }
+    private fun resolveBlocking(videoId: String): ResolvedStream = runBlocking { resolver.resolve(videoId, audioQualityProvider()) }
 
     private fun requestBuilder(stream: ResolvedStream): Request.Builder =
         Request.Builder().url(stream.url).apply {

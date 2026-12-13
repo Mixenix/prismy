@@ -186,4 +186,24 @@ internal object InnerTubeParsing {
 
     private fun JsonArray.lastUrl(): String? =
         lastOrNull()?.asObjectOrNull()?.let { it["url"] as? JsonPrimitive }?.contentOrNull
+    fun parseHeaderTitle(root: JsonObject): String? {
+        val keys = listOf(
+            "musicResponsiveHeaderRenderer",
+            "musicImmersiveHeaderRenderer",
+            "musicVisualHeaderRenderer",
+            "musicDetailHeaderRenderer",
+            "musicEditablePlaylistDetailHeaderRenderer",
+        )
+        keys.forEach { key ->
+            root.collectNamedObjects(key).firstOrNull()
+                ?.obj("title")?.runsText()?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        // twoColumn/singleColumn playlist pages may expose the title through a shelf header.
+        root.collectNamedObjects("musicShelfRenderer").forEach { shelf ->
+            shelf.obj("title")?.runsText()?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
+    }
+
 }

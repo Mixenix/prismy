@@ -4,7 +4,7 @@
 Compose for Desktop, с встроенным **per-app VPN** по подписке Happ (`happ://`) без TUN и
 без root, и с настраиваемой папкой кэша/оффлайна.
 
-Статус: **M0–M4a приняты**, **M4b принят** (450 тестов): Compose for Desktop UI в стиле Prism, AppContainer, проксируемый загрузчик обложек, динамическая палитра, полноэкранный Now Playing с караоке и очередью, постоянно работающий MPRIS. Ожидается приёмка M4b.
+Статус: **M0–M5 приняты (Linux v1.0)**, 465 тестов: Compose for Desktop UI, локальные плейлисты, быстрый visionOS-first резолвер и prefetch, аудио-качество, живой gl/hl, автообновление VPN-подписки, локальные MPRIS-обложки, автономный Linux-пакет и установка в KDE.
 
 Запуск десктоп-приложения:
 
@@ -14,6 +14,17 @@ Compose for Desktop, с встроенным **per-app VPN** по подписк
 
 Минимальный размер окна 1000×680, старт 1280×800. Горячие клавиши: `Space` — play/pause,
 `Ctrl+K` — поиск, `Esc` — закрыть Now Playing/диалог.
+
+Linux-пакет и установка для текущего пользователя:
+
+```bash
+./gradlew :app-desktop:packageLinuxTar
+./scripts/install-linux.sh
+```
+
+Пакет: `dist/prismy-linux.tar.gz`; установка — `~/.local/opt/prismy`, runtime-бинарники
+(`xray`, geo-ассеты, `yt-dlp`) — в `$XDG_DATA_HOME/prismy/bin`, плюс `.desktop` и
+иконка для меню KDE. Установленное приложение работает без исходного репозитория.
 
 ## Документы
 

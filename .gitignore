@@ -41,3 +41,6 @@ tools/yt-dlp/
 # local test fixtures that must never be committed
 cookies.txt
 vpntmp.txt
+
+# generated Linux distribution artifacts
+dist/

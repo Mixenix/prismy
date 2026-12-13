@@ -67,7 +67,7 @@ class InnerTubeMusicApi(
 
     override suspend fun album(albumId: String): AlbumPage {
         val root = browse(albumId)
-        val title = headerTitle(root) ?: throw MusicError.NotFound(albumId)
+        val title = headerTitle(root) ?: "Альбом"
         val tracks = InnerTubeParsing.parseSearchTracks(root)
         return AlbumPage(
             album = Album(id = albumId, title = title, thumbnailUrl = headerThumbnail(root)),
@@ -77,7 +77,7 @@ class InnerTubeMusicApi(
 
     override suspend fun artist(artistId: String): ArtistPage {
         val root = browse(artistId)
-        val title = headerTitle(root) ?: throw MusicError.NotFound(artistId)
+        val title = headerTitle(root) ?: "Артист"
         val tracks = InnerTubeParsing.parseSearchTracks(root)
         return ArtistPage(
             artist = Artist(id = artistId, name = title, thumbnailUrl = headerThumbnail(root)),
@@ -86,14 +86,9 @@ class InnerTubeMusicApi(
     }
 
     override suspend fun playlist(playlistId: String): PlaylistPage {
-        val browseId = when {
-            playlistId.startsWith("VL") -> playlistId
-            playlistId.startsWith("FEmusic") -> playlistId
-            playlistId.startsWith("MPRE") -> playlistId
-            else -> "VL$playlistId"
-        }
+        val browseId = normalizePlaylistBrowseId(playlistId)
         val root = browse(browseId)
-        val title = headerTitle(root) ?: throw MusicError.NotFound(playlistId)
+        val title = headerTitle(root) ?: "Плейлист"
         val tracks = InnerTubeParsing.parseSearchTracks(root)
         return PlaylistPage(
             playlist = Playlist(id = playlistId, title = title, thumbnailUrl = headerThumbnail(root)),
@@ -199,22 +194,7 @@ class InnerTubeMusicApi(
     private suspend fun browse(browseId: String): JsonObject =
         http.webPost("browse", buildJsonObject { put("browseId", browseId) })
 
-    private fun headerTitle(root: JsonObject): String? {
-        val keys = listOf(
-            "musicResponsiveHeaderRenderer",
-            "musicImmersiveHeaderRenderer",
-            "musicVisualHeaderRenderer",
-            "musicDetailHeaderRenderer",
-            "musicEditablePlaylistDetailHeaderRenderer",
-        )
-        keys.forEach { key ->
-            root.collectNamedObjects(key).firstOrNull()
-                ?.obj("title")?.runsText()?.takeIf { it.isNotBlank() }
-                ?.let { return it }
-        }
-        return root.collectNamedObjects("musicResponsiveHeaderRenderer").firstOrNull()
-            ?.obj("title")?.runsText()
-    }
+    private fun headerTitle(root: JsonObject): String? = InnerTubeParsing.parseHeaderTitle(root)
 
     private fun headerThumbnail(root: JsonObject): String? {
         val keys = listOf(
@@ -241,5 +221,19 @@ class InnerTubeMusicApi(
         SearchFilter.ARTISTS -> "EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D"
         SearchFilter.PLAYLISTS -> "EgWKAQIoAWoKEAkQChAFEAMQBA%3D%3D"
         SearchFilter.VIDEOS -> "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D"
+    }
+}
+
+
+/** Playlist details use a VL-prefixed browse id; some API ids arrive already prefixed. */
+fun normalizePlaylistBrowseId(playlistId: String): String {
+    val id = playlistId.trim()
+    return when {
+        id.isEmpty() -> id
+        id.startsWith("VL") -> id
+        id.startsWith("FEmusic") -> id
+        id.startsWith("MPRE") -> id
+        id.startsWith("PL") || id.startsWith("OLAK5uy_") || id.startsWith("LM") || id.startsWith("RD") -> "VL$id"
+        else -> id
     }
 }

@@ -39,6 +39,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
+import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -85,6 +88,13 @@ data class LibraryUi(
  * UI state holder: one place for screen state and user intents. It deliberately keeps raw
  * cookies/URLs out of its state; only redacted account status and user-facing messages live here.
  */
+internal fun shouldReloadAfterVpn(home: LoadState<*>, library: LibraryUi): Boolean {
+    val homeNeedsReload = home is LoadState.Failed || home is LoadState.Loading
+    val libraryNeedsReload = library.loading || library.error != null ||
+        (library.favorites.isEmpty() && library.playlists.isEmpty() && library.history.isEmpty())
+    return homeNeedsReload || libraryNeedsReload
+}
+
 class AppState(
     val container: AppContainer,
     val clipboard: DesktopClipboard = DesktopClipboard(),
@@ -163,6 +173,8 @@ class AppState(
     val vpnState: StateFlow<VpnState> = container.vpn.state
     val locations = container.vpn.locations
     val subscription = container.vpn.subscription
+    private val mutableVpnBanner = MutableStateFlow<String?>(null)
+    val vpnBanner: StateFlow<String?> = mutableVpnBanner.asStateFlow()
     val cacheRoot: StateFlow<java.nio.file.Path> = container.cacheDirectory.currentRoot
 
     fun initialize() {
@@ -171,9 +183,30 @@ class AppState(
         accountSession.refresh()
         observePlayer()
         observeDownloads()
+        observeVpn()
         refreshHome()
         refreshLibrary()
         refreshCache()
+        startSubscriptionHeartbeat()
+    }
+
+    private fun startSubscriptionHeartbeat() {
+        scope.launch {
+            while (true) {
+                delay(15 * 60_000L)
+                val sub = subscription.value ?: continue
+                val hours = sub.metadata.updateIntervalHours ?: continue
+                if (Duration.between(sub.metadata.fetchedAt, Instant.now()).toHours() < hours) continue
+                try {
+                    container.vpn.refreshSubscription()
+                    mutableVpnBanner.value = null
+                } catch (expired: io.prismy.core.vpn.SubscriptionError.KeyExpired) {
+                    mutableVpnBanner.value = "Ключ подписки истёк. Импортируйте новую happ://-ссылку."
+                } catch (_: Throwable) {
+                    // transient network failure: keep the working cached subscription
+                }
+            }
+        }
     }
 
     fun navigate(destination: AppDestination) {
@@ -394,6 +427,47 @@ class AppState(
         }
     }
 
+    fun createLocalPlaylist(name: String) {
+        val normalized = name.trim().take(80)
+        if (normalized.isBlank()) return
+        scope.launch {
+            runCatching { container.library.createPlaylist(normalized) }
+                .onSuccess { refreshLibrary(); showMessage("Плейлист создан") }
+                .onFailure { showMessage(it.userMessage("Не удалось создать плейлист")) }
+        }
+    }
+
+    fun renameLocalPlaylist(id: String, name: String) {
+        val normalized = name.trim().take(80)
+        if (normalized.isBlank()) return
+        scope.launch {
+            runCatching { container.library.renamePlaylist(id, normalized) }
+                .onSuccess { refreshLibrary() }
+                .onFailure { showMessage(it.userMessage("Не удалось переименовать плейлист")) }
+        }
+    }
+
+    fun deleteLocalPlaylist(id: String) {
+        scope.launch {
+            runCatching { container.library.deletePlaylist(id) }
+                .onSuccess { refreshLibrary(); showMessage("Плейлист удалён") }
+                .onFailure { showMessage(it.userMessage("Не удалось удалить плейлист")) }
+        }
+    }
+
+    fun addCurrentToLocalPlaylist(id: String) {
+        val track = playback.value.track
+        if (track == null) {
+            showMessage("Сначала включите трек")
+            return
+        }
+        scope.launch {
+            runCatching { container.library.addToPlaylist(id, track) }
+                .onSuccess { refreshLibrary(); showMessage("Трек добавлен в плейлист") }
+                .onFailure { showMessage(it.userMessage("Не удалось добавить трек")) }
+        }
+    }
+
     fun playLocalPlaylist(playlist: PlaylistRecord) {
         scope.launch {
             val tracks = runCatching { container.library.playlistTracks(playlist.id) }.getOrDefault(emptyList())
@@ -468,6 +542,7 @@ class AppState(
         scope.launch {
             runCatching { container.vpn.importLink(raw.trim()) }
                 .onSuccess {
+                    mutableVpnBanner.value = null
                     showMessage("Подписка импортирована: ${it.metadata.title ?: "без названия"}")
                     mutableVpnDialog.value = false
                     onDone(true)
@@ -482,8 +557,13 @@ class AppState(
     fun refreshSubscription() {
         scope.launch {
             runCatching { container.vpn.refreshSubscription() }
-                .onSuccess { showMessage("Подписка обновлена") }
-                .onFailure { showMessage(it.userMessage("Не удалось обновить подписку")) }
+                .onSuccess { mutableVpnBanner.value = null; showMessage("Подписка обновлена") }
+                .onFailure {
+                    if (it is io.prismy.core.vpn.SubscriptionError.KeyExpired) {
+                        mutableVpnBanner.value = "Ключ подписки истёк. Импортируйте новую happ://-ссылку."
+                    }
+                    showMessage(it.userMessage("Не удалось обновить подписку"))
+                }
         }
     }
 
@@ -514,27 +594,29 @@ class AppState(
     }
 
     fun setTheme(theme: AppTheme) {
-        mutablePreferences.value = mutablePreferences.value.copy(theme = theme)
+        updatePreferences { it.copy(theme = theme) }
         scope.launch { container.preferences.saveTheme(theme) }
     }
 
     fun setDynamicColors(enabled: Boolean) {
-        mutablePreferences.value = mutablePreferences.value.copy(dynamicColors = enabled)
+        updatePreferences { it.copy(dynamicColors = enabled) }
         scope.launch { container.preferences.saveDynamicColors(enabled) }
     }
 
     fun saveRegion(gl: String, hl: String) {
         val normalizedGl = gl.uppercase().filter(Char::isLetter).take(2).ifBlank { "US" }
         val normalizedHl = hl.lowercase().filter(Char::isLetter).take(5).ifBlank { "en" }
-        mutablePreferences.value = mutablePreferences.value.copy(gl = normalizedGl, hl = normalizedHl)
+        updatePreferences { it.copy(gl = normalizedGl, hl = normalizedHl) }
+        container.updateRegion(normalizedGl, normalizedHl)
         scope.launch {
             container.preferences.saveRegion(normalizedGl, normalizedHl)
-            showMessage("Регион сохранён; применится после перезапуска")
+            refreshHome()
+            showMessage("Регион и язык применены")
         }
     }
 
     fun saveCacheLimit(bytes: Long) {
-        mutablePreferences.value = mutablePreferences.value.copy(cacheLimitBytes = bytes)
+        updatePreferences { it.copy(cacheLimitBytes = bytes) }
         scope.launch {
             container.preferences.saveCacheLimit(bytes)
             container.cache.enforceAutoCacheLimit()
@@ -542,13 +624,23 @@ class AppState(
     }
 
     fun setAutoCacheEnabled(enabled: Boolean) {
-        mutablePreferences.value = mutablePreferences.value.copy(autoCacheEnabled = enabled)
+        updatePreferences { it.copy(autoCacheEnabled = enabled) }
         scope.launch { container.preferences.saveAutoCache(enabled) }
     }
 
     fun setForceProxyAll(enabled: Boolean) {
-        mutablePreferences.value = mutablePreferences.value.copy(forceProxyAll = enabled)
-        scope.launch { container.preferences.saveForceProxyAll(enabled) }
+        updatePreferences { it.copy(forceProxyAll = enabled) }
+        container.updateForceProxyAll(enabled)
+        scope.launch {
+            container.preferences.saveForceProxyAll(enabled)
+            val current = container.vpn.state.value
+            if (current is io.prismy.core.vpn.VpnState.Running) {
+                showMessage("Применяем Force Proxy All…")
+                runCatching { container.vpn.connect(current.location.id) }
+                    .onSuccess { showMessage("VPN переподключён") }
+                    .onFailure { showMessage(it.userMessage("Не удалось переподключить VPN")) }
+            }
+        }
     }
 
     fun setPlaybackSpeed(speed: Double) {
@@ -577,13 +669,13 @@ class AppState(
     }
 
     fun setAudioQuality(quality: AudioQuality) {
-        mutablePreferences.value = mutablePreferences.value.copy(audioQuality = quality)
+        updatePreferences { it.copy(audioQuality = quality) }
         scope.launch { container.preferences.saveAudioQuality(quality) }
     }
 
     fun updateAudioPrefs(transform: (AudioPreferences) -> AudioPreferences) {
         val updated = transform(mutablePreferences.value.audio)
-        mutablePreferences.value = mutablePreferences.value.copy(audio = updated)
+        updatePreferences { it.copy(audio = updated) }
         scope.launch { container.preferences.saveAudio(updated) }
     }
 
@@ -663,6 +755,12 @@ class AppState(
         mutableMessage.value = null
     }
 
+    private fun updatePreferences(transform: (UiPreferences) -> UiPreferences) {
+        val updated = transform(mutablePreferences.value)
+        mutablePreferences.value = updated
+        container.currentPreferences = updated
+    }
+
     fun close() {
         drafts.clearAllSensitive()
         search.close()
@@ -671,10 +769,7 @@ class AppState(
 
     private fun saveVpnMode(mode: VpnRestoreMode, locationId: String?) {
         scope.launch { container.preferences.saveVpnRestore(mode, locationId) }
-        mutablePreferences.value = mutablePreferences.value.copy(
-            vpnRestoreMode = mode,
-            lastLocationId = locationId,
-        )
+        updatePreferences { it.copy(vpnRestoreMode = mode, lastLocationId = locationId) }
     }
 
     private fun observePlayer() {
@@ -705,6 +800,19 @@ class AppState(
                         onFailure = { LoadState.Failed(it.userMessage("Текст недоступен")) },
                     )
                 }
+        }
+    }
+
+    private fun observeVpn() {
+        scope.launch {
+            container.vpn.state.collect { state ->
+                if (state is VpnState.Running) {
+                    if (shouldReloadAfterVpn(mutableHome.value, mutableLibrary.value)) {
+                        refreshHome()
+                        refreshLibrary()
+                    }
+                }
+            }
         }
     }
 

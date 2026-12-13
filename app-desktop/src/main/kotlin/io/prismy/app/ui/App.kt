@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +61,7 @@ import io.prismy.app.ui.dialogs.ModalLayer
 import io.prismy.app.ui.dialogs.VpnDialog
 import io.prismy.app.ui.image.CoverImage
 import io.prismy.app.ui.image.ProxiedImageLoader
+import io.prismy.app.ui.text.textEditingShortcuts
 import io.prismy.app.ui.image.rememberProxiedImage
 import io.prismy.app.ui.screens.DetailScreen
 import io.prismy.app.ui.screens.HomeScreen
@@ -288,6 +292,11 @@ private fun TopBar(
 ) {
     val search by state.search.state.collectAsState()
     val pings by state.pings.collectAsState()
+    val scope = rememberCoroutineScope()
+    var searchValue by remember { mutableStateOf(TextFieldValue(search.query, TextRange(search.query.length))) }
+    LaunchedEffect(search.query) {
+        if (searchValue.text != search.query) searchValue = TextFieldValue(search.query, TextRange(search.query.length))
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -308,10 +317,11 @@ private fun TopBar(
             PrismIcon(PrismIcon.SEARCH, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(10.dp))
             BasicTextField(
-                value = search.query,
-                onValueChange = {
-                    state.search.setQuery(it)
-                    if (it.isNotBlank()) state.navigate(AppDestination.SEARCH)
+                value = searchValue,
+                onValueChange = { value ->
+                    searchValue = value
+                    state.search.setQuery(value.text)
+                    if (value.text.isNotBlank()) state.navigate(AppDestination.SEARCH)
                 },
                 singleLine = true,
                 textStyle = TextStyle(
@@ -322,7 +332,17 @@ private fun TopBar(
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(searchFocus)
-                    .onFocusChanged { state.textInputFocused = it.isFocused },
+                    .onFocusChanged { state.textInputFocused = it.isFocused }
+                    .textEditingShortcuts(
+                        value = searchValue,
+                        onValueChange = { value ->
+                            searchValue = value
+                            state.search.setQuery(value.text)
+                        },
+                        clipboard = state.clipboard,
+                        scope = scope,
+                        onClipboardError = state::showMessage,
+                    ),
                 decorationBox = { inner ->
                     Box {
                         if (search.query.isEmpty()) {

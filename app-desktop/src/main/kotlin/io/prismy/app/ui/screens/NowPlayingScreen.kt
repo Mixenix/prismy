@@ -164,7 +164,7 @@ fun NowPlayingScreen(
                 }
                 Spacer(Modifier.height(18.dp))
                 when (tab) {
-                    NowPlayingTab.LYRICS -> LyricsPanel(state, lyricsState, playback.positionMs)
+                    NowPlayingTab.LYRICS -> LyricsPanel(lyricsState, playback.positionMs, state::seekTo)
                     NowPlayingTab.QUEUE -> QueuePanel(state)
                 }
             }
@@ -186,7 +186,7 @@ private fun TabPill(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LyricsPanel(state: AppState, lyricsState: LoadState<Lyrics?>, positionMs: Long) {
+internal fun LyricsPanel(lyricsState: LoadState<Lyrics?>, positionMs: Long, onSeek: (Long) -> Unit) {
     when (lyricsState) {
         LoadState.Loading -> Text("Загружаем текст...", color = MaterialTheme.colorScheme.onSurfaceVariant)
         is LoadState.Failed -> Text(lyricsState.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -222,7 +222,7 @@ private fun LyricsPanel(state: AppState, lyricsState: LoadState<Lyrics?>, positi
                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { state.seekTo(line.startMs) }
+                                .clickable { onSeek(line.startMs) }
                                 .padding(vertical = 4.dp),
                         )
                         if (isActive && line.isEnhanced) {

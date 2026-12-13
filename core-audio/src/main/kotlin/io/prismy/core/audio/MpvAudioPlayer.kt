@@ -536,8 +536,9 @@ class MpvAudioPlayer(
             "--no-video",
             "--idle=yes",
             "--cache=yes",
+            "--cache-pause-initial=no",
             "--demuxer-max-bytes=64MiB",
-            "--demuxer-readahead-secs=30",
+            "--demuxer-readahead-secs=20",
             "--gapless-audio=yes",
             "--audio-display=no",
         )

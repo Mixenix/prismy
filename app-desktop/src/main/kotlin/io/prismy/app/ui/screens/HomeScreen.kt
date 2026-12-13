@@ -32,6 +32,8 @@ import io.prismy.app.ui.PrismIcon
 import io.prismy.app.ui.components.EmptyState
 import io.prismy.app.ui.components.ErrorState
 import io.prismy.app.ui.components.MediaCard
+import io.prismy.app.ui.components.GlassCard
+import io.prismy.app.ui.components.Pill
 import io.prismy.app.ui.components.SectionHeader
 import io.prismy.app.ui.components.SkeletonBox
 import io.prismy.app.ui.components.formatDuration
@@ -50,6 +52,7 @@ fun HomeScreen(
     val library by state.library.collectAsState()
     val account by state.account.collectAsState()
     val playback by state.playback.collectAsState()
+    val vpnBanner by state.vpnBanner.collectAsState()
     val greeting = remember { rememberGreeting() }
 
     LazyColumn(
@@ -83,6 +86,21 @@ fun HomeScreen(
                 }
                 io.prismy.app.ui.components.GhostIconButton(PrismIcon.REFRESH, "Обновить", Modifier.size(40.dp)) {
                     state.refreshHome()
+                }
+            }
+        }
+
+        vpnBanner?.let { banner ->
+            item {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(banner, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+                        Pill("Открыть VPN") { state.openVpnDialog() }
+                    }
                 }
             }
         }

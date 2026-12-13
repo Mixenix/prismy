@@ -12,7 +12,7 @@ class DefaultVpnController(
     private val portAllocator: PortAllocator,
     private val xrayManager: XrayProcessManager,
     private val pinger: LocationPinger? = null,
-    private val options: NormalizationOptions = NormalizationOptions(),
+    @Volatile var options: NormalizationOptions = NormalizationOptions(),
 ) : VpnController, ProxyEndpointProvider {
 
     private val mutex = Mutex()

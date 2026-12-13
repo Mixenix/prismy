@@ -89,10 +89,12 @@ internal class FakeStreamResolver(
 ) : StreamResolver {
 
     val resolvedVideoIds = CopyOnWriteArrayList<String>()
+    val resolvedQualities = CopyOnWriteArrayList<AudioQuality>()
     val resolveCount: Int get() = resolvedVideoIds.size
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
         resolvedVideoIds += videoId
+        resolvedQualities += quality
         failure?.invoke()?.let { throw it }
         return syntheticStream(
             videoId = videoId,

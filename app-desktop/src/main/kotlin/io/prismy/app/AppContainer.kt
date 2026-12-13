@@ -28,6 +28,7 @@ import io.prismy.core.lyrics.YouTubeMusicLyricsTransport
 import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.CascadingStreamResolver
 import io.prismy.core.music.DefaultMusicRepository
+import io.prismy.core.music.DefaultTrackPrefetcher
 import io.prismy.core.music.InMemoryStreamUrlCache
 import io.prismy.core.music.MusicApi
 import io.prismy.core.music.MusicRepository
@@ -145,6 +146,7 @@ class AppContainer private constructor(
     private val audioPlayer: MpvAudioPlayer,
     val audioEngine: io.prismy.core.audio.AudioPlayer,
     val imageClient: OkHttpClient,
+    val musicSettings: MusicClientSettings,
     val offline: DefaultOfflineDownloadManager,
     val directoryPicker: DirectoryPicker,
     val mpris: DefaultMprisService,
@@ -183,7 +185,7 @@ class AppContainer private constructor(
             }
         }
         startMprisSync()
-        scope.launch { restoreVpn(initialPreferences) }
+        restoreVpn(initialPreferences)
     }
 
     private suspend fun restoreVpn(preferences: UiPreferences) {
@@ -233,6 +235,16 @@ class AppContainer private constructor(
     }
 
     fun localCoverUrl(videoId: String): String? = localCoverUri(cacheRoot, videoId)
+
+    /** Live region/language update: every consumer shares the mutable MusicClientSettings. */
+    fun updateRegion(gl: String, hl: String) {
+        musicSettings.gl = gl.uppercase().filter(Char::isLetter).take(2).ifBlank { "US" }
+        musicSettings.hl = hl.lowercase().filter(Char::isLetter).take(5).ifBlank { "en" }
+    }
+
+    fun updateForceProxyAll(enabled: Boolean) {
+        (vpn as? DefaultVpnController)?.options = NormalizationOptions(forceProxyAll = enabled)
+    }
 
     suspend fun migrateCache(
         target: Path,
@@ -357,7 +369,7 @@ class AppContainer private constructor(
                     portAllocator = allocator,
                     xrayManager = DefaultXrayProcessManager(installation, installShutdownHook = false),
                     pinger = XraySpawnPinger(normalizer, installation, allocator),
-                    options = NormalizationOptions(forceProxyAll = true),
+                    options = NormalizationOptions(forceProxyAll = loadedPreferences.forceProxyAll),
                 )
             } else {
                 UnavailableVpnController()
@@ -428,7 +440,8 @@ class AppContainer private constructor(
                 scope = scope,
                 commandListener = AppMprisListener(playback),
             )
-            AppContainer(
+            val prefetcher = DefaultTrackPrefetcher(resolver, scope)
+            val container = AppContainer(
                 paths = paths,
                 scope = scope,
                 database = database,
@@ -448,6 +461,7 @@ class AppContainer private constructor(
                 audioPlayer = player,
                 audioEngine = player,
                 imageClient = musicClient,
+                musicSettings = musicSettings,
                 offline = offline,
                 directoryPicker = DefaultDirectoryPicker(),
                 mpris = mpris,
@@ -455,7 +469,14 @@ class AppContainer private constructor(
                 xrayAssets = installation?.assetDirectory,
                 ytDlpBinary = ytDlpBinary,
                 tray = null,
-            ).also { it.currentPreferences = loadedPreferences }
+            )
+            container.currentPreferences = loadedPreferences
+            (container.playback as? io.prismy.core.audio.DefaultPlaybackController)?.apply {
+                trackPrefetcher = prefetcher
+                audioQualityProvider = { container.currentPreferences.audioQuality }
+            }
+            container.streamServer.audioQualityProvider = { container.currentPreferences.audioQuality }
+            container
         }
     }
 }

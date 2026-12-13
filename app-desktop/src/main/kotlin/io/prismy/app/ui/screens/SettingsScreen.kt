@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import io.prismy.app.ui.text.ShortcutTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -187,19 +188,19 @@ fun SettingsScreen(state: AppState, modifier: Modifier = Modifier) {
                     }
                     Text("Регион и язык контента", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
+                        ShortcutTextField(
                             value = gl,
                             onValueChange = { gl = it.take(2).uppercase() },
-                            label = { Text("gl") },
-                            singleLine = true,
-                            modifier = Modifier.width(110.dp).onFocusChanged { state.textInputFocused = it.isFocused },
+                            label = "gl",
+                            state = state,
+                            modifier = Modifier.width(110.dp),
                         )
-                        OutlinedTextField(
+                        ShortcutTextField(
                             value = hl,
                             onValueChange = { hl = it.take(5) },
-                            label = { Text("hl") },
-                            singleLine = true,
-                            modifier = Modifier.width(110.dp).onFocusChanged { state.textInputFocused = it.isFocused },
+                            label = "hl",
+                            state = state,
+                            modifier = Modifier.width(110.dp),
                         )
                         AccentButton("Сохранить") { state.saveRegion(gl, hl) }
                     }
@@ -299,19 +300,19 @@ fun SettingsScreen(state: AppState, modifier: Modifier = Modifier) {
                     }
                     Text("Скорость: ${"%.2f".format(preferences.audio.speed)}× · Питч: ${"%.2f".format(preferences.audio.pitch)}")
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
+                        ShortcutTextField(
                             value = preferences.audio.speed.toString(),
                             onValueChange = { it.toDoubleOrNull()?.let(state::setPlaybackSpeed) },
-                            label = { Text("Скорость") },
-                            singleLine = true,
+                            label = "Скорость",
+                            state = state,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.width(130.dp),
                         )
-                        OutlinedTextField(
+                        ShortcutTextField(
                             value = preferences.audio.pitch.toString(),
                             onValueChange = { it.toDoubleOrNull()?.let(state::setPlaybackPitch) },
-                            label = { Text("Питч") },
-                            singleLine = true,
+                            label = "Питч",
+                            state = state,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.width(130.dp),
                         )

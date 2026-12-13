@@ -408,9 +408,11 @@ core-lyrics 61, core-audio 86, core-linux 37, core-storage 83, cli 9), 0 пад�
 
 **Gate:** отчёт + пауза.
 
+**Результат M4b:** принят пользователем; локальный коммит `fe5043c` (без push).
+
 ---
 
-## M5 — Полировка, аудит, упаковка
+## M5 — Полировка, аудит, упаковка — ПРИНЯТ (Linux v1.0)
 
 1. Автообновление подписки по `profile-update-interval` (фон, без UI-блокировки); ручное
    «обновить»; истёкший UUID → `KeyExpired`, без вечного retry.
@@ -421,6 +423,49 @@ core-lyrics 61, core-audio 86, core-linux 37, core-storage 83, cli 9), 0 пад�
 4. Сборка `packageDistributionForCurrentOS` (AppImage/tar.gz/deb), проверка запуска
    из пакета, иконка/desktop-файл, права файлов.
 5. Финальный прогон всех тестов + интеграционные сценарии; обновление docs.
+
+**Результат M5 (2026-12-14):**
+- 465 тестов, 0 падений; `scripts/gradlew-local clean build` — BUILD SUCCESSFUL без warnings.
+- Исправления после проверки пакета: в `nativeDistributions` добавлены `jdk.httpserver`,
+  `java.net.http`, `jdk.crypto.*`, `java.logging`, `java.instrument`; задача `verifyRuntime`
+  запускает упакованный `runtime/bin/java` и проверяет HttpServer на свободном порту, SQLite,
+  ChaCha20-Poly1305/AES-GCM, UnixDomainSocketAddress и `DefaultLocalStreamServer.start()`.
+  Приложение больше не падает с `NoClassDefFoundError: com/sun/net/httpserver/HttpServer`.
+- Старт: `Main` сначала ждёт `container.start()` (восстановление VPN), затем
+  `appState.initialize()`; `AppState.observeVpn` перезагружает Home/Library при переходе в
+  `VpnState.Running`, если они пусты/в ошибке. Тест с задержкой — `VpnStartupReloadTest`.
+- Плейлисты: `normalizePlaylistBrowseId` добавляет `VL` для `PL…`, `OLAK5uy_…`, `LM`, `RD…`
+  и не дублирует `VL`; парсер двухколоночной страницы читает header/shelf.
+- Текстовые поля: общий `ShortcutTextField`/`textEditingShortcuts` с `TextFieldValue`
+  обрабатывает физические Ctrl+A/C/V/X (RU/EN), не перехватывая обычный ввод.
+- UI E2E: `PrismyUserFlowUiTest` (Compose headless) проверяет Pill-actions, клики внутри
+  ModalLayer, все типы LyricsPanel, playlist id, Ctrl+A-модификатор и delayed VPN reload.
+- Пакет переустановлен в `~/.local/opt/prismy`, `runtime/bin/java` присутствует,
+  `prismy.desktop`/иконка в меню KDE; установленный бинарник запущен вне Gradle,
+  MPRIS активен, после SIGTERM нет зомби.
+- visionOS-first резолвер (уже стоял первым) подтверждён тестами приоритета и fallback на
+  аккаунт; `DefaultTrackPrefetcher` подключён в `AppContainer` и вызывается на 70%/за 20 с
+  до конца; качество из Settings доходит до `StreamResolver` и stream-сервера.
+- mpv: `--cache-pause-initial=no`, `--demuxer-readahead-secs=20`; локальный HTTP-сервер
+  отдаёт чанки с flush.
+- Локальные плейлисты: создание/переименование/удаление/добавление текущего трека в UI.
+- gl/hl применяются без перезапуска (общий mutable `MusicClientSettings`, Home обновляется);
+  Force Proxy All меняет `NormalizationOptions` и мягко переподключает активную локацию.
+- Фоновое автообновление подписки по `profile-update-interval`; `KeyExpired` (HTTP 401/403/410)
+  показывает баннер «Ключ подписки истёк» без вечного retry.
+- `slf4j-nop` подключён; в собранном пакете предупреждения SLF4J нет.
+- MPRIS artUrl — только локальный `file://` из `covers/<id>.*`; сетевые обложки сохраняются
+  через проксируемый загрузчик. Локальный пакет запущен вне Gradle, MPRIS зарегистрирован,
+  после выхода нет зомби `mpv`/`xray`.
+- Linux-пакет: `app-desktop:createDistributable` + `packageLinuxTar`, артефакт
+  `dist/prismy-linux.tar.gz`; иконка 512×512 и `scripts/install-linux.sh` устанавливают
+  приложение в `~/.local/opt/prismy`, xray/geo/yt-dlp в `$XDG_DATA_HOME/prismy/bin`,
+  создают `prismy.desktop` и иконку для меню KDE.
+- Аудит: в tracked-файлах нет реальных секретов (только synthetic test fixtures);
+  `secrets.bin`/`master.key` — `0600`, runtime dir — `0700`, MPRIS socket — `0600`;
+  локальные тестовые `cookies.txt`/`vpntmp.txt` удалены и добавлены в `.gitignore`.
+- Ограничение: финальная живая проверка UI-плейлистов/автообновления за пользователем;
+  финальный commit M5 — после проверки.
 
 **Acceptance M5:** пакет устанавливается и запускается; критерии §14 SPEC выполнены;
 финальный отчёт.

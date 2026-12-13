@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,7 +38,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.prismy.app.clipboard.ClipboardReadResult
 import io.prismy.app.state.AppState
@@ -46,6 +49,7 @@ import io.prismy.app.ui.components.AccentButton
 import io.prismy.app.ui.components.GhostIconButton
 import io.prismy.app.ui.components.Pill
 import io.prismy.app.ui.components.formatSubscriptionDate
+import io.prismy.app.ui.text.textEditingShortcuts
 import io.prismy.app.ui.image.ProxiedImageLoader
 import io.prismy.core.music.auth.GoogleAccountStatus
 import io.prismy.core.storage.CacheMigrationAction
@@ -127,27 +131,44 @@ private fun ImportField(
     onValueChange: (String) -> Unit,
     label: String,
     state: AppState,
+    singleLine: Boolean = false,
     masked: Boolean = false,
 ) {
+    val scope = rememberCoroutineScope()
+    var fieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    LaunchedEffect(value) {
+        if (fieldValue.text != value) fieldValue = TextFieldValue(value, TextRange(value.length))
+    }
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value = fieldValue,
+        onValueChange = { updated ->
+            fieldValue = updated
+            onValueChange(updated.text)
+        },
         label = { Text(label) },
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp, max = 140.dp)
-            .onFocusChanged { state.textInputFocused = it.isFocused },
+            .onFocusChanged { state.textInputFocused = it.isFocused }
+            .textEditingShortcuts(
+                value = fieldValue,
+                onValueChange = { updated ->
+                    fieldValue = updated
+                    onValueChange(updated.text)
+                },
+                clipboard = state.clipboard,
+                scope = scope,
+                onClipboardError = state::showMessage,
+            ),
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-        maxLines = 4,
+        maxLines = if (singleLine) 1 else 4,
+        singleLine = singleLine,
         visualTransformation = if (masked) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         colors = fieldColors,
     )
 }
 
-private fun pasteInto(
-    state: AppState,
-    setValue: (String) -> Unit,
-) {
+private fun pasteInto(state: AppState, setValue: (String) -> Unit) {
     state.scope.launch {
         when (val result = state.clipboard.readText()) {
             is ClipboardReadResult.Text -> setValue(result.value.trim())
@@ -208,12 +229,31 @@ fun AccountDialog(state: AppState, loader: ProxiedImageLoader) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            var fileValue by remember { mutableStateOf(TextFieldValue(filePath, TextRange(filePath.length))) }
+            LaunchedEffect(filePath) {
+                if (fileValue.text != filePath) fileValue = TextFieldValue(filePath, TextRange(filePath.length))
+            }
             OutlinedTextField(
-                value = filePath,
-                onValueChange = state.drafts::setCookieFile,
+                value = fileValue,
+                onValueChange = { updated ->
+                    fileValue = updated
+                    state.drafts.setCookieFile(updated.text)
+                },
                 label = { Text("Путь к файлу") },
                 singleLine = true,
-                modifier = Modifier.weight(1f).onFocusChanged { state.textInputFocused = it.isFocused },
+                modifier = Modifier
+                    .weight(1f)
+                    .onFocusChanged { state.textInputFocused = it.isFocused }
+                    .textEditingShortcuts(
+                        value = fileValue,
+                        onValueChange = { updated ->
+                            fileValue = updated
+                            state.drafts.setCookieFile(updated.text)
+                        },
+                        clipboard = state.clipboard,
+                        scope = scope,
+                        onClipboardError = state::showMessage,
+                    ),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                 colors = fieldColors,
             )

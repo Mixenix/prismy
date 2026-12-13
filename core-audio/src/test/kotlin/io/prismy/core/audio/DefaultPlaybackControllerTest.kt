@@ -1,5 +1,6 @@
 package io.prismy.core.audio
 
+import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.MusicError
 import io.prismy.core.music.Track
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -98,6 +99,16 @@ class DefaultPlaybackControllerTest {
         assertEquals(listOf("a" to "webm"), harness.server.urlRequests)
         assertEquals("a", harness.controller.queue.value.current?.videoId)
         assertEquals(PlaybackStatus.PLAYING, harness.controller.playbackState.value.status)
+    }
+
+    @Test
+    fun `selected audio quality reaches the resolver`() = runTest {
+        val harness = harness()
+        harness.controller.audioQualityProvider = { AudioQuality.MAX }
+
+        harness.controller.playNow(trackA)
+
+        assertEquals(listOf(AudioQuality.MAX), harness.resolver.resolvedQualities)
     }
 
     @Test

@@ -15,15 +15,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.prismy.app.state.AppState
 import io.prismy.app.ui.PrismIcon
@@ -32,6 +37,7 @@ import io.prismy.app.ui.components.Pill
 import io.prismy.app.ui.components.SectionHeader
 import io.prismy.app.ui.components.TrackRow
 import io.prismy.app.ui.components.formatDuration
+import io.prismy.app.ui.text.textEditingShortcuts
 import io.prismy.app.ui.image.CoverImage
 import io.prismy.app.ui.image.ProxiedImageLoader
 import io.prismy.core.music.Playlist
@@ -49,6 +55,8 @@ fun LibraryScreen(
     val favoriteIds by state.favoriteIds.collectAsState()
     val downloads by state.downloads.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     val tabs = listOf("Лайки", "Плейлисты", "История")
 
     LazyColumn(
@@ -105,10 +113,50 @@ fun LibraryScreen(
                 if (library.playlists.isEmpty() && library.accountPlaylists.isEmpty()) {
                     item { EmptyState("Плейлистов пока нет", "Создайте плейлист или откройте плейлист YouTube Music.", icon = PrismIcon.LIBRARY) }
                 }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        var newValue by remember { mutableStateOf(TextFieldValue(newPlaylistName, TextRange(newPlaylistName.length))) }
+                        androidx.compose.runtime.LaunchedEffect(newPlaylistName) {
+                            if (newValue.text != newPlaylistName) newValue = TextFieldValue(newPlaylistName, TextRange(newPlaylistName.length))
+                        }
+                        OutlinedTextField(
+                            value = newValue,
+                            onValueChange = { updated ->
+                                newValue = updated
+                                newPlaylistName = updated.text
+                            },
+                            label = { Text("Новый плейлист") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).textEditingShortcuts(
+                                value = newValue,
+                                onValueChange = { updated ->
+                                    newValue = updated
+                                    newPlaylistName = updated.text
+                                },
+                                clipboard = state.clipboard,
+                                scope = scope,
+                                onClipboardError = state::showMessage,
+                            ),
+                        )
+                        io.prismy.app.ui.components.AccentButton("Создать") {
+                            if (newPlaylistName.isNotBlank()) {
+                                state.createLocalPlaylist(newPlaylistName)
+                                newPlaylistName = ""
+                            }
+                        }
+                    }
+                }
                 if (library.playlists.isNotEmpty()) {
                     item { SectionHeader("Локальные") }
                     items(library.playlists, key = { it.id }) { playlist ->
-                        LocalPlaylistRow(playlist) { state.playLocalPlaylist(playlist) }
+                        LocalPlaylistRow(
+                            state = state,
+                            playlist = playlist,
+                            onPlay = { state.playLocalPlaylist(playlist) },
+                            onRename = { state.renameLocalPlaylist(playlist.id, it) },
+                            onDelete = { state.deleteLocalPlaylist(playlist.id) },
+                            onAddCurrent = { state.addCurrentToLocalPlaylist(playlist.id) },
+                        )
                     }
                 }
                 if (library.accountPlaylists.isNotEmpty()) {
@@ -133,16 +181,63 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun LocalPlaylistRow(playlist: PlaylistRecord, onClick: () -> Unit) {
+private fun LocalPlaylistRow(
+    state: AppState,
+    playlist: PlaylistRecord,
+    onPlay: () -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: () -> Unit,
+    onAddCurrent: () -> Unit,
+) {
+    var editing by remember(playlist.id) { mutableStateOf(false) }
+    var name by remember(playlist.id) { mutableStateOf(playlist.name) }
+    var nameValue by remember(playlist.id) { mutableStateOf(TextFieldValue(playlist.name, TextRange(playlist.name.length))) }
+    val scope = rememberCoroutineScope()
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PrismIcon(PrismIcon.LIBRARY, Modifier.size(28.dp), MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(playlist.name, style = MaterialTheme.typography.bodyLarge)
-            Text("${playlist.trackCount} треков", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (editing) {
+                OutlinedTextField(
+                    value = nameValue,
+                    onValueChange = { updated ->
+                        nameValue = updated
+                        name = updated.text
+                    },
+                    singleLine = true,
+                    label = { Text("Название") },
+                    modifier = Modifier.textEditingShortcuts(
+                        value = nameValue,
+                        onValueChange = { updated ->
+                            nameValue = updated
+                            name = updated.text
+                        },
+                        clipboard = state.clipboard,
+                        scope = scope,
+                        onClipboardError = state::showMessage,
+                    ),
+                )
+            } else {
+                Text(playlist.name, style = MaterialTheme.typography.bodyLarge)
+                Text("${playlist.trackCount} треков", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (editing) {
+            Pill("Сохранить") {
+                onRename(name)
+                editing = false
+            }
+            Spacer(Modifier.width(4.dp))
+            Pill("Отмена") { name = playlist.name; editing = false }
+        } else {
+            Pill("+ текущий") { onAddCurrent() }
+            Spacer(Modifier.width(4.dp))
+            Pill("Переименовать") { editing = true }
+            Spacer(Modifier.width(4.dp))
+            Pill("Удалить") { onDelete() }
         }
     }
 }

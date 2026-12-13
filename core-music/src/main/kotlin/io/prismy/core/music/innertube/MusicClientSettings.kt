@@ -1,8 +1,8 @@
 package io.prismy.core.music.innertube
 
 data class MusicClientSettings(
-    val gl: String = "US",
-    val hl: String = "ru",
+    @Volatile var gl: String = "US",
+    @Volatile var hl: String = "ru",
     val userAgent: String = DEFAULT_BROWSER_USER_AGENT,
     val musicBaseUrl: String = "https://music.youtube.com",
     val youtubeBaseUrl: String = "https://www.youtube.com",

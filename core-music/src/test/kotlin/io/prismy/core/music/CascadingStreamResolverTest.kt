@@ -26,6 +26,34 @@ class CascadingStreamResolverTest {
     )
 
     @Test
+    fun `visionos is tried before the signed-in account even when authenticated`() = runTest {
+        val calls = mutableListOf<String>()
+        val resolver = CascadingStreamResolver(
+            innerTube = { _, _ -> calls += "innertube"; stream("vid1", StreamSource.INNERTUBE_ANDROID_VR) },
+            visionOs = { _, _ -> calls += "visionos"; stream("vid1", StreamSource.INNERTUBE_VISIONOS) },
+            account = { _, _ -> calls += "account"; stream("vid1", StreamSource.INNERTUBE_ACCOUNT) },
+            clock = clock,
+        )
+
+        val result = resolver.resolve("vid1", AudioQuality.STANDARD)
+
+        assertEquals(StreamSource.INNERTUBE_VISIONOS, result.source)
+        assertEquals(listOf("visionos"), calls)
+    }
+
+    @Test
+    fun `account is used as fallback when visionos reports login required`() = runTest {
+        val resolver = CascadingStreamResolver(
+            innerTube = { _, _ -> null },
+            visionOs = { _, _ -> throw MusicError.LoginRequired() },
+            account = { _, _ -> stream("vid1", StreamSource.INNERTUBE_ACCOUNT) },
+            clock = clock,
+        )
+
+        assertEquals(StreamSource.INNERTUBE_ACCOUNT, resolver.resolve("vid1", AudioQuality.STANDARD).source)
+    }
+
+    @Test
     fun `uses newpipe when innertube returns nothing`() = runTest {
         val newPipe = FakeNewPipe(resolved = stream("vid1", StreamSource.NEWPIPE))
         val resolver = CascadingStreamResolver(

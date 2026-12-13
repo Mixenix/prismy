@@ -4,6 +4,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -16,9 +17,9 @@ class MprisCoverTest {
         val covers = root.resolve("covers")
         Files.createDirectories(covers)
         Files.write(covers.resolve("abc123.jpg"), byteArrayOf(1, 2, 3))
-        val uri = localCoverUri(root, "abc123")
-        assertTrue(uri != null && uri.startsWith("file:"))
-        assertTrue(uri != null && !uri.contains("https://"))
+        val uri = assertNotNull(localCoverUri(root, "abc123"))
+        assertTrue(uri.startsWith("file:"))
+        assertTrue(!uri.contains("https://"))
     }
 
     @Test

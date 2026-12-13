@@ -1,6 +1,8 @@
 package io.prismy.core.audio
 
+import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.ResolvedStream
+import io.prismy.core.music.TrackPrefetcher
 import io.prismy.core.music.StreamResolver
 import io.prismy.core.music.Track
 import kotlinx.coroutines.CoroutineDispatcher
@@ -36,6 +38,9 @@ class DefaultPlaybackController(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     random: Random = Random.Default,
 ) : PlaybackController {
+    /** Connected by the composition root: next-track prefetch and selected audio quality. */
+    var trackPrefetcher: TrackPrefetcher? = null
+    var audioQualityProvider: () -> AudioQuality = { AudioQuality.STANDARD }
 
     private val engine = PlaybackQueueEngine(random)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -55,6 +60,7 @@ class DefaultPlaybackController(
         scope.launch {
             player.state.collect { state ->
                 _playbackState.value = state.copy(track = playingTrack ?: state.track)
+                maybePrefetchNext(state)
             }
         }
         scope.launch {
@@ -233,11 +239,25 @@ class DefaultPlaybackController(
     }
 
     private suspend fun resolveFresh(videoId: String): ResolvedStream {
-        var stream = resolver.resolve(videoId)
+        var stream = resolver.resolve(videoId, audioQualityProvider())
         if (!clock.instant().isBefore(stream.expiresAt)) {
             stream = resolver.resolve(videoId)
         }
         return stream
+    }
+
+    private fun maybePrefetchNext(state: PlaybackState) {
+        val prefetcher = trackPrefetcher ?: return
+        val track = playingTrack ?: return
+        if (state.status != PlaybackStatus.PLAYING) return
+        val duration = state.durationMs
+        val position = state.positionMs
+        val nearEnd = duration > 0 && (position >= duration * 0.7 || duration - position <= 20_000)
+        if (!nearEnd) return
+        val queue = engine.queue.value
+        val next = queue.items.getOrNull(queue.currentIndex + 1) ?: return
+        if (next.videoId == track.videoId) return
+        scope.launch { prefetcher.prefetch(next, audioQualityProvider()) }
     }
 
     private fun Exception.toAudioError(videoId: String): AudioError =

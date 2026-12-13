@@ -52,7 +52,12 @@ private suspend fun ignoreSuspend(block: suspend () -> Unit) {
     }
 }
 
-fun main() = application {
+fun main() {
+    if (System.getenv("PRISMY_VERIFY_RUNTIME") == "1") {
+        RuntimeProbe.verify()
+        return
+    }
+    application {
     val windowState = rememberWindowState(size = DpSize(1280.dp, 800.dp))
     val scope = rememberCoroutineScope()
     var container by remember { mutableStateOf<AppContainer?>(null) }
@@ -69,8 +74,9 @@ fun main() = application {
                 val appState = AppState(created)
                 state = appState
                 loader = ProxiedImageLoader(created.imageClient, { created.cacheRoot })
-                appState.initialize()
+                // Reconnect the last VPN location before the first network Home/Library load.
                 created.start(created.currentPreferences)
+                appState.initialize()
                 Runtime.getRuntime().addShutdownHook(
                     Thread({
                         ignore { runBlocking { created.shutdown() } }
@@ -137,6 +143,7 @@ fun main() = application {
             currentContainer == null || currentState == null || currentLoader == null -> StartupScreen("Запускаем Prismy…")
             else -> PrismyRoot(currentContainer, currentState, currentLoader, searchFocus)
         }
+    }
     }
 }
 
