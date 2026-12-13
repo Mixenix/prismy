@@ -12,6 +12,26 @@ import java.util.EnumSet
 
 /** Owner-only permissions that work on POSIX, macOS and NTFS. Never throws by design. */
 object FilePermissions {
+    fun isOwnerOnly(path: Path, os: OperatingSystem = OperatingSystem.current()): Boolean {
+        return when (os) {
+            OperatingSystem.WINDOWS -> try {
+                val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java) ?: return false
+                val user = System.getProperty("user.name")
+                view.acl.isNotEmpty() && view.acl.all { it.principal().name == user || it.principal().name == "$user@${System.getenv("USERDOMAIN") ?: ""}" }
+            } catch (_: Exception) {
+                false
+            }
+            else -> try {
+                val permissions = Files.getPosixFilePermissions(path)
+                permissions.none {
+                    it.name.startsWith("GROUP_") || it.name.startsWith("OTHERS_")
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
     fun restrictToOwner(path: Path, isDirectory: Boolean = false, os: OperatingSystem = OperatingSystem.current()): Boolean {
         return when (os) {
             OperatingSystem.WINDOWS -> restrictWindows(path)

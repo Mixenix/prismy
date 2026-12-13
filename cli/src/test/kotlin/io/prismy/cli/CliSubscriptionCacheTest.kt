@@ -5,9 +5,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import io.prismy.core.platform.FilePermissions
 import io.prismy.core.platform.OperatingSystem
-import java.nio.file.attribute.AclEntryPermission
-import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import java.time.Instant
 import kotlin.test.Test
@@ -48,10 +47,8 @@ class CliSubscriptionCacheTest {
         val payload = directory.resolve("subscription.bin")
         val key = directory.resolve("subscription.key")
         if (OperatingSystem.current() == OperatingSystem.WINDOWS) {
-            val view = Files.getFileAttributeView(payload, AclFileAttributeView::class.java)
-            requireNotNull(view)
-            assertEquals(System.getProperty("user.name"), view.acl.single().principal().name)
-            assertTrue(view.acl.single().permissions().contains(AclEntryPermission.READ_DATA))
+            assertTrue(FilePermissions.isOwnerOnly(payload))
+            assertTrue(FilePermissions.isOwnerOnly(key))
         } else {
             assertEquals(
                 setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),

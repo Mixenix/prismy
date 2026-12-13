@@ -88,13 +88,17 @@ tasks.test {
 tasks.register("prepareRuntimeLauncher") {
     dependsOn("createDistributable")
     doLast {
-        val executableName = if (org.gradle.internal.os.OperatingSystem.current().isWindows) "java.exe" else "java"
-        val source = file("${System.getProperty("java.home")}/bin/$executableName")
-        val targetDir = project.file("build/compose/binaries/main/app/Prismy/lib/runtime/bin")
-        targetDir.mkdirs()
-        val target = targetDir.resolve(executableName)
-        source.copyTo(target, overwrite = true)
-        target.setExecutable(true, false)
+        // Linux jpackage app-image strips the java launcher; restore it from the build JDK.
+        // macOS/Windows layouts already contain a working runtime launcher.
+        if (org.gradle.internal.os.OperatingSystem.current().isLinux) {
+            val executableName = "java"
+            val source = file("${System.getProperty("java.home")}/bin/$executableName")
+            val targetDir = project.file("build/compose/binaries/main/app/Prismy/lib/runtime/bin")
+            targetDir.mkdirs()
+            val target = targetDir.resolve(executableName)
+            source.copyTo(target, overwrite = true)
+            target.setExecutable(true, false)
+        }
     }
 }
 

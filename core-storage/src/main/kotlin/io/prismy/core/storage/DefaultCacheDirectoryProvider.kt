@@ -312,7 +312,7 @@ class DefaultCacheDirectoryProvider(
 
     private fun normalized(path: Path): Path = path.toAbsolutePath().normalize()
 
-    private fun relativePath(root: Path, file: Path): String = root.relativize(file).toString()
+    private fun relativePath(root: Path, file: Path): String = root.relativize(file).toString().replace('\\', '/')
 
     private fun sizeOf(path: Path): Long = try {
         Files.size(path)

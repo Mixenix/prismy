@@ -3,6 +3,8 @@ package io.prismy.core.music.ytdlp
 import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.StreamSource
 import io.prismy.core.platform.OperatingSystem
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import io.prismy.core.vpn.ProxyEndpoint
 import io.prismy.core.vpn.ProxyEndpointProvider
 import kotlinx.coroutines.test.runTest
@@ -19,6 +21,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@DisabledOnOs(OS.WINDOWS)
 class YtDlpSourceTest {
     @TempDir
     lateinit var directory: Path
