@@ -10,6 +10,7 @@ kotlin {
 
 application {
     mainClass.set("io.prismy.cli.MainKt")
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
 dependencies {
@@ -18,9 +19,13 @@ dependencies {
     implementation(project(":core-lyrics"))
     implementation(project(":core-audio"))
     implementation(project(":core-storage"))
+    implementation(project(":core-linux"))
+    implementation(libs.dbus.core)
+    implementation(libs.dbus.unixsocket)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation("org.slf4j:slf4j-nop:2.0.17")
 
     testImplementation(kotlin("test"))
     testImplementation(platform(libs.junit.bom))

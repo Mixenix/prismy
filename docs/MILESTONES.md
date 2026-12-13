@@ -235,7 +235,7 @@ $CLI lyrics <videoId> --location loc-1          # синхронные стро�
 
 ---
 
-## M3 — Хранилище, каталог кэша, MPRIS
+## M3 — Хранилище, каталог кэша, MPRIS — ПРИНЯТ
 
 ### M3.1. `:core-storage` (TDD)
 
@@ -257,6 +257,9 @@ $CLI lyrics <videoId> --location loc-1          # синхронные стро�
 4. `EncryptedSecretStore`: AES-256-GCM round-trip, wrong key → ошибка, файл `0600`,
    master-key `0600`.
 5. `MusicLibraryRepository`: favorites/playlists/history/recordPlay.
+6. Подготовка секретов аккаунта: универсальный `EncryptedSecretStore` для Happ и будущих
+   cookies YouTube Music; cookies/`SAPISIDHASH` — только в нём (FR-ACC-7). Полная
+   авторизация и UI — M4.
 
 ### M3.2. `:core-linux` (интеграция)
 
@@ -275,6 +278,21 @@ playerctl -p prismy metadata
 playerctl -p prismy play-pause
 ```
 
+**Результат M3 (2026-12-13):** 349 тестов по проекту (core-storage 69, core-linux 37,
+cli 9, core-music 26, core-audio 86, core-lyrics 43, core-vpn 79), 0 падений.
+Живая проверка: `download` скачал pinned audio/cover/.lrc (4.7 MiB), `play --direct`
+сыграл из кэша через `file://` без запуска xray; MPRIS отдал `Playing`/`Hello`/`Adele`/
+`file://`-обложку/`Volume`, `play-pause` переключил в `Paused`; SIGINT очистил процессы,
+mpv-сокет и MPRIS-имя. Все три режима миграции (`move`, `index`, `empty`) и
+недоступный target проверены; `index` теперь сохраняет title/artist известных записей.
+
+**Ограничения M3:** `playerctl` в системе отсутствовал — проверено локально собранным
+`playerctl 2.4.1` из Arch-пакета (не установлен в систему); реальный KDE-портал выбора
+папки проверен тестами на fake-портале, ручной GUI-тест остаётся; MPRIS `Rate` фиксирован
+1.0, `OpenUri`/`Quit` не реализованы; аккаунт Google — только зашифрованное хранилище
+секретов (M4). `START_EMPTY` сохраняет pinned-записи в БД (файлы в старой папке
+не трогаются), поэтому до повторного скачивания такие записи недоступны оффлайн.
+
 **Acceptance M3:** оффлайн-плейбек из выбранной папки; `playerctl` управляет; отключение
 диска не роняет приложение; миграция кэша работает во всех 3 режимах; секреты на диске
 зашифрованы.
@@ -283,7 +301,17 @@ playerctl -p prismy play-pause
 
 ---
 
-## M4 — Compose Desktop UI в стиле Prism
+## M4 — Compose Desktop UI в стиле Prism + аккаунт YouTube Music
+
+Дополнительно к UI:
+- импорт cookies (строка `Cookie`/`cookies.txt`) через настройки;
+- `SAPISIDHASH` для `WEB_REMIX`/`player`, `X-Goog-AuthUser`; сессия аккаунта в
+  `EncryptedSecretStore`;
+- синхронизация лайков/плейлистов/истории/рекомендаций с YouTube Music и Prism Android;
+- обход `LOGIN_REQUIRED` на VPN-нодах в авторизованном режиме; истёкшие cookies →
+  `AccountSessionExpired` + анонимный fallback;
+- cookies в `yt-dlp` через временный `0600`-файл на один вызов;
+- anonymous и authorized режимы сосуществуют без потери функциональности.
 
 **Цель:** полноценный UI, близкий к Prism; все срезы соединены.
 
@@ -300,7 +328,9 @@ playerctl -p prismy play-pause
 
 **Acceptance M4:** приложение запускается, поиск/воспроизведение/текст/очередь работают
 в UI; VPN-пилюля переключает локации; настройки меняют папку кэша; тема/палитра меняются
-от обложки; нет фризов UI (проверка глазами + логи).
+от обложки; нет фризов UI (проверка глазами + логи). Аккаунт: импорт cookies, статус
+сессии, синхронизация лайков/плейлистов, `LOGIN_REQUIRED` обходится; секреты не утекают в
+логи.
 
 **Gate:** отчёт + пауза.
 

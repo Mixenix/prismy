@@ -4,7 +4,7 @@
 Compose for Desktop, с встроенным **per-app VPN** по подписке Happ (`happ://`) без TUN и
 без root, и с настраиваемой папкой кэша/оффлайна.
 
-Статус: **M2 — музыка + mpv + тексты реализованы** (237 тестов), ожидает подтверждения перехода к M3.
+Статус: **M3 принят** (349 тестов); начата M4a — аккаунт YouTube Music, browse/next, тексты YT Music, оффлайн-загрузки, CLI.
 
 ## Документы
 
@@ -68,6 +68,24 @@ $CLI play   Ei8UnOPJX7w --location loc-5          # mpv; Ctrl+C останавл
 $CLI search "Adele Hello" --direct
 $CLI search "Adele Hello" --proxy http://127.0.0.1:<httpPort>   # к запущенному cli serve
 ```
+
+Хранилище и MPRIS (M3):
+
+```bash
+$CLI download Ei8UnOPJX7w --location loc-3     # pinned: audio + cover + .lrc
+$CLI cache-stats
+$CLI play Ei8UnOPJX7w --direct                 # file:// из кэша, без VPN
+$CLI cache-dir /path/to/cache --mode move      # move|index|empty
+$CLI cache-clear auto                          # tmp — очистить временные
+playerctl -p prismy status                     # если playerctl установлен
+playerctl -p prismy metadata
+playerctl -p prismy play-pause
+```
+
+`play` при наличии трека в кэше не запускает xray; при воспроизведении поднимается
+MPRIS 2 `org.mpris.MediaPlayer2.prismy` (Status/Metadata/artUrl/Volume/Loop/Shuffle,
+PlayPause/Next/Previous/Seek/SetPosition). При отсутствии `playerctl` те же свойства
+доступны через `gdbus`/`busctl`.
 
 Примечание: YouTube периодически отвечает `LOGIN_REQUIRED` на player-запросы с
 VPN-датацентровых IP. `MusicApi` в этом случае берёт метаданные через oEmbed, а

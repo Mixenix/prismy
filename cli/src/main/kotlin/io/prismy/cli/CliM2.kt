@@ -11,12 +11,15 @@ import io.prismy.core.lyrics.LocalLrcProvider
 import io.prismy.core.lyrics.Lyrics
 import io.prismy.core.lyrics.LyricsQuery
 import io.prismy.core.lyrics.LrclibProvider
+import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.CascadingStreamResolver
 import io.prismy.core.music.DefaultMusicRepository
 import io.prismy.core.music.InMemoryStreamUrlCache
 import io.prismy.core.music.MusicApi
+import io.prismy.core.music.MusicError
 import io.prismy.core.music.MusicRepository
 import io.prismy.core.music.SearchFilter
+import io.prismy.core.music.ResolvedStream
 import io.prismy.core.music.StreamResolver
 import io.prismy.core.music.Track
 import io.prismy.core.music.innertube.InnerTubeBootstrap
@@ -47,6 +50,7 @@ internal data class M2Options(
     val hl: String = "ru",
     val limit: Int = 10,
     val silent: Boolean = false,
+    val quality: AudioQuality = AudioQuality.STANDARD,
     val positional: List<String> = emptyList(),
 )
 
@@ -56,6 +60,7 @@ internal fun parseM2Options(arguments: List<String>): M2Options {
     var hl = "ru"
     var limit = 10
     var silent = false
+    var quality = AudioQuality.STANDARD
     val positional = mutableListOf<String>()
     var index = 0
     while (index < arguments.size) {
@@ -82,6 +87,12 @@ internal fun parseM2Options(arguments: List<String>): M2Options {
             "--limit" -> limit = requireValue(arguments, ++index, "--limit").toIntOrNull()
                 ?.takeIf { it > 0 } ?: throw IllegalArgumentException("invalid --limit")
             "--silent" -> silent = true
+            "--quality" -> quality = when (requireValue(arguments, ++index, "--quality").lowercase()) {
+                "economy", "low" -> AudioQuality.ECONOMY
+                "standard", "normal" -> AudioQuality.STANDARD
+                "max", "high" -> AudioQuality.MAX
+                else -> throw IllegalArgumentException("invalid --quality")
+            }
             else -> {
                 if (argument.startsWith("--")) throw IllegalArgumentException("unknown option $argument")
                 positional += argument
@@ -95,6 +106,7 @@ internal fun parseM2Options(arguments: List<String>): M2Options {
         hl = hl,
         limit = limit,
         silent = silent,
+        quality = quality,
         positional = positional,
     )
 }
@@ -268,106 +280,50 @@ internal suspend fun playCommand(arguments: List<String>, service: SubscriptionS
     }
     val videoId = options.positional.firstOrNull()
     if (videoId.isNullOrBlank()) {
-        System.err.println("Usage: cli play <videoId> [route flags]")
+        System.err.println("Usage: cli play <videoId> [route flags] [--silent]")
         return 2
     }
-    return withRoute(service, options) { provider ->
-        val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options))
-        val track = stack.api.track(videoId)
-            ?: Track(videoId = videoId, title = videoId, artists = emptyList())
-        val workingDirectory = streamWorkingDirectory()
-        val server = DefaultLocalStreamServer(
-            client = stack.httpClient,
-            resolver = stack.resolver,
-            workingDirectory = workingDirectory,
-        )
-        val mpvConfig = MpvPlayerConfig(
-            extraArguments = if (options.silent) listOf("--ao=null") else emptyList(),
-        )
-        val player = MpvAudioPlayer(config = mpvConfig)
-        val controller = DefaultPlaybackController(
-            resolver = stack.resolver,
-            server = server,
-            player = player,
-            cache = NoOpStreamCachePort(),
-            playerEvents = player.events,
-        )
-        val cleanup = Thread({
-            try {
-                runBlocking { server.stop() }
-            } catch (_: Exception) {
-                // shutdown must not fail
-            }
-            try {
-                runBlocking { player.release() }
-            } catch (_: Exception) {
-                // shutdown must not fail
-            }
-            try {
-                java.nio.file.Files.deleteIfExists(mpvConfig.socketPath)
-            } catch (_: Exception) {
-                // stale socket is harmless
-            }
-        }, "prismy-cli-play-shutdown")
-        Runtime.getRuntime().addShutdownHook(cleanup)
-        try {
-            println("Playing: ${track.title} — ${track.artistLine}")
-            try {
-                controller.playNow(track)
-            } catch (error: Exception) {
-                System.err.println("Playback failed: ${error.message ?: error::class.simpleName}")
-                return@withRoute 1
-            }
-            val deadline = System.currentTimeMillis() +
-                ((track.durationSeconds ?: 300).coerceIn(30, 900) + 60) * 1_000L
-            while (System.currentTimeMillis() < deadline) {
-                delay(500)
-                val state = controller.playbackState.value
-                when (state.status) {
-                    PlaybackStatus.ENDED -> return@withRoute 0
-                    PlaybackStatus.ERROR -> {
-                        System.err.println("Playback failed: ${state.error?.message ?: "unknown error"}")
-                        return@withRoute 1
-                    }
-                    else -> Unit
-                }
-            }
-            0
-        } finally {
-            try {
-                Runtime.getRuntime().removeShutdownHook(cleanup)
-            } catch (_: IllegalStateException) {
-                // shutting down
-            }
-            try {
-                controller.close()
-            } catch (_: Exception) {
-                // best effort
-            }
-            try {
-                player.release()
-            } catch (_: Exception) {
-                // best effort
-            }
-            try {
-                java.nio.file.Files.deleteIfExists(mpvConfig.socketPath)
-            } catch (_: Exception) {
-                // stale socket is harmless
-            }
-            try {
-                server.stop()
-            } catch (_: Exception) {
-                // best effort
-            }
+    val paths = CliPaths.default()
+    return CliStorage(paths).use { storage ->
+        val cached = storage.cache.find(videoId)
+        if (cached != null) {
+            val track = Track(
+                videoId = videoId,
+                title = cached.title,
+                artists = listOf(cached.artist).filter { it.isNotBlank() },
+                durationSeconds = cached.durationMs?.let { (it / 1000).toInt() },
+            )
+            println("Playing from cache (no VPN): ${track.title}")
+            return@use playWithMpris(
+                track = track,
+                resolver = OFFLINE_RESOLVER,
+                client = HttpClientFactory.createDirect(10_000, 20_000),
+                cache = storage.cachePort { track },
+                workingDirectory = storage.cacheRoot().resolve("tmp"),
+                silent = options.silent,
+                artUrl = coverFileUrl(storage.cacheRoot(), cached.coverRelativePath),
+            )
+        }
+        withRoute(service, options) { provider ->
+            val stack = buildMusicStack(provider, MusicClientSettings().withOptions(options))
+            val track = stack.api.track(videoId)
+                ?: Track(videoId = videoId, title = videoId, artists = emptyList())
+            playWithMpris(
+                track = track,
+                resolver = stack.resolver,
+                client = stack.httpClient,
+                cache = storage.cachePort { track },
+                workingDirectory = storage.cacheRoot().resolve("tmp"),
+                silent = options.silent,
+                artUrl = null,
+            )
         }
     }
 }
 
-private fun streamWorkingDirectory(): java.nio.file.Path {
-    val cacheHome = System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() }
-        ?.let { java.nio.file.Path.of(it) }
-        ?: java.nio.file.Path.of(System.getProperty("user.home"), ".cache")
-    return cacheHome.resolve("prismy").resolve("tmp")
+private val OFFLINE_RESOLVER = object : StreamResolver {
+    override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream =
+        throw MusicError.NotFound(videoId)
 }
 
 internal fun printTrack(track: Track) {

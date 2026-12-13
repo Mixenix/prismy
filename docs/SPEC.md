@@ -1,6 +1,6 @@
 # Prismy — техническая спецификация
 
-Статус: **M0–M2 реализованы, M2 ожидает приёмки**. Версия: `0.4`. Дата: 2026-12-13.
+Статус: **M0–M3 реализованы**. Версия: `0.5`. Дата: 2026-12-13.
 Платформа: Linux (приоритет Arch Linux, Wayland/KDE, PipeWire), JVM 21, Compose for Desktop.
 Приложение: **Prismy**, bundle id `io.prismy.desktop`.
 
@@ -23,6 +23,9 @@ Prism (форк Yigder): мгновенный поиск, быстрый ста�
 5. Выбираемая пользователем папка кэша с авто-кэшем (LRU), оффлайн-загрузками
    (pinned), миграцией и устойчивостью к отключённому диску.
 6. MPRIS 2 для мультимедиа-клавиш и системных виджетов.
+7. Работа в двух режимах: анонимно (текущий каскад InnerTube → NewPipe → yt-dlp) и с
+   подключённым аккаунтом Google/YouTube Music (синхронизация лайков/плейлистов/
+   рекомендаций с YouTube Music и Prism на Android, обход `LOGIN_REQUIRED` на VPN-нодах).
 
 ### 1.2. Вне scope v1
 
@@ -34,7 +37,8 @@ Prism (форк Yigder): мгновенный поиск, быстрый ста�
 - `crypt`/`crypt2`/`crypt3`/`crypt4` — детектируются, но в v1 возвращают
   `ImportError.UnsupportedCryptVersion` (референсный скрипт их не реализует; см. инвариант
   «только реально работающие форматы»).
-- Аккаунт Google, логин, синхронизация библиотеки с сервером.
+- Встроенный браузер/Chromium/JCEF и OAuth-логин: авторизация v1 — только импорт cookies
+  от `music.youtube.com` (см. §3.2.1); аккаунт и синхронизация — в scope v1.
 
 ### 1.3. Ограничения и допущения
 
@@ -113,8 +117,9 @@ Prism (форк Yigder): мгновенный поиск, быстрый ста�
   прокси и при 403.
 - **FR-MUS-5** Префетч: при 70 % текущего трека или за 20 с до конца резолвится URL
   следующего; при включённом автокэше — предзагрузка файла.
-- **FR-MUS-6** Устойчивость к anti-bot: опциональный импорт `cookies.txt`; при
-  `LOGIN_REQUIRED` — понятная ошибка, без вечного ретрая.
+- **FR-MUS-6** Устойчивость к anti-bot: опциональный импорт `cookies.txt`/`Cookie` (см.
+  §3.2.1); при `LOGIN_REQUIRED` в анонимном режиме — fallback по каскаду и понятная ошибка,
+  без вечного ретрая; в авторизованном — запросы идут с `SAPISIDHASH` + cookies.
 - **FR-MUS-7** InnerTube `WEB_REMIX` (`music.youtube.com`) всегда отправляет браузерный
   `User-Agent`, `Origin: https://music.youtube.com`, `X-YouTube-Client-Name: 67`,
   `X-YouTube-Client-Version` (из ytcfg/`sw.js_data`, кэшируется) и `visitorData`
@@ -141,6 +146,33 @@ Prism (форк Yigder): мгновенный поиск, быстрый ста�
 - **FR-MUS-11 (M2 scope)** Полный парсинг `browse` для альбомов/артистов/плейлистов и
   `next`/радио реализован best-effort; живой приёмочный срез M2 — `search`, `lyrics`,
   `play` по videoId. Расширенный browse-маппинг и UI-страницы — M4.
+
+### 3.2.1. Учётная запись YouTube Music (scope v1)
+
+- **FR-ACC-1** Приложение обязано работать в **обоих режимах**: анонимно (каскад
+  InnerTube → NewPipe → yt-dlp) и с подключённым аккаунтом Google. Аккаунт не является
+  обязательным; переключение режима не ломает воспроизведение/тексты/кэш.
+- **FR-ACC-2** Авторизованный режим даёт: синхронизацию лайков (favorites), плейлистов,
+  истории/рекомендаций с YouTube Music и приложением Prism на Android; доступ к
+  аккаунтным данным YT Music; обход `LOGIN_REQUIRED` для player-запросов на VPN-нодах.
+- **FR-ACC-3** Авторизация Linux Desktop **без встроенного Chromium/JCEF**: импорт строки
+  `Cookie` или файла `cookies.txt` (формат Netscape) от `music.youtube.com`.
+- **FR-ACC-4** Из cookies извлекаются `SAPISID`/`__Secure-3PAPISID`; для InnerTube
+  генерируется стандартный заголовок
+  `Authorization: SAPISIDHASH <unix_ts>_<sha1("<ts> <SAPISID> <origin>")>`;
+  передаётся `X-Goog-AuthUser` (по умолчанию `0`), `Cookie` и `Authorization` только в
+  запросы `music.youtube.com` (`WEB_REMIX`) и `player`; origin —
+  `https://music.youtube.com`.
+- **FR-ACC-5** Cookies передаются в `yt-dlp` только через временный файл `0600` в
+  приватном каталоге, созданный на время одного вызова; файл удаляется сразу после
+  завершения процесса (и в `finally`/shutdown hook при ошибке).
+- **FR-ACC-6** Истёкшие/невалидные cookies → понятное состояние `AccountSessionExpired`
+  и возврат к анонимному каскаду без бесконечных ретраев; пользователь может импортировать
+  cookies заново. Смена аккаунта/выход очищают cookies и производные заголовки.
+- **FR-ACC-7** Инвариант безопасности: cookies и `SAPISIDHASH`/секретные заголовки
+  хранятся **только** в `EncryptedSecretStore` (AES-256-GCM, файлы `0600`), имеют
+  redacted `toString()` и никогда не попадают в логи, исключения, crash-репорты, UI-события
+  и тестовые фикстуры.
 
 ### 3.3. Воспроизведение (модуль `:core-audio`)
 
@@ -545,6 +577,9 @@ Accept: */*
   приложения и не вызываются в рантайме.
 - Хранилище секретов: AES-256-GCM; мастер-ключ в файле `0600` в `$XDG_DATA_HOME/prismy`;
   случайный IV на запись; опциональная интеграция с `org.freedesktop.secrets` (post-v1).
+- YouTube cookies и `SAPISIDHASH` хранятся только в `EncryptedSecretStore`; исходная
+  строка `Cookie`/`cookies.txt` не остаётся в plaintext/логах; yt-dlp получает cookies
+  через временный файл `0600`, удаляемый сразу после вызова (FR-ACC-7).
 - Временные Xray-конфиги: файл `0600`, каталог `0700`, удаление после остановки.
 - Модели, содержащие секреты (`Location.payload`, `NormalizedXrayConfig.json`,
   `FetchedSubscriptionResponse.body`, `StoredSubscription.rawBody`, `ResolvedStream.url`),

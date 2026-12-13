@@ -48,6 +48,10 @@ private suspend fun runCli(args: List<String>): Int {
             "search" -> searchCommand(args.drop(1), service)
             "lyrics" -> lyricsCommand(args.drop(1), service)
             "play" -> playCommand(args.drop(1), service)
+            "download" -> downloadCommand(args.drop(1), service)
+            "cache-stats" -> cacheStatsCommand()
+            "cache-dir" -> cacheDirCommand(args.drop(1))
+            "cache-clear" -> cacheClearCommand(args.drop(1))
             "serve" -> serveCommand(args.drop(1), service, endpointHolder, paths)
             "check" -> checkCommand(args.drop(1), service, endpointHolder)
             "stop" -> stopCommand(paths)
@@ -334,6 +338,10 @@ private fun printHelp() {
           search <query> [route flags]               search YouTube Music
           lyrics <videoId> [route flags]              print synced lyrics
           play <videoId> [route flags] [--silent]     play through the local stream server
+          download <videoId> [route flags] [--quality q]  pinned offline download
+          cache-stats                                cache usage summary
+          cache-dir <path> [--mode move|index|empty] change/migrate cache directory
+          cache-clear <auto|tmp>                     clear automatic cache / temporary files
           check <locationId>                         start xray, check egress IP, stop
           serve <locationId>                         run xray in foreground (Ctrl+C to stop)
           stop                                       stop a foreground serve process

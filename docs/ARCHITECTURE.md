@@ -1,6 +1,6 @@
 # Prismy — архитектура (M0)
 
-Статус: **M0–M2 реализованы, M2 ожидает приёмки**. Дополняет `docs/SPEC.md`; решения ниже обязательны для M1–M5,
+Статус: **M0–M3 реализованы**. Дополняет `docs/SPEC.md`; решения ниже обязательны для M1–M5,
 изменения оформляются как ADR в §16.
 
 ## 1. Принципы
@@ -39,7 +39,9 @@ in-memory заглушка, в M3 — адаптер к `CacheManager`, кото
   mpv/stream-server. Composition root (`:cli`, позже `:app-desktop`) связывает их, не
   добавляя доменной логики.
 - `:core-storage` — инфраструктура персистентности; зависит только от моделей музыки
-  (`Track`/`AudioQuality`) для типизированных записей.
+  (`Track`/`AudioQuality`) для типизированных записей. M3: `SqliteDatabase` + миграции,
+  `EncryptedSecretStore`, `DefaultCacheManager`, `DefaultCacheDirectoryProvider`,
+  `SqliteMusicLibraryRepository`, `SqliteSettingsStore`.
 - `:core-music`, `:core-lyrics` зависят от `:core-vpn` только ради `ProxyEndpointProvider`
   (единый проксированный клиент).
 - `:core-audio` зависит от `:core-music` (модели трека) и `:core-vpn` (прокси для stream-сервера).
@@ -77,12 +79,14 @@ in-memory заглушка, в M3 — адаптер к `CacheManager`, кото
 | `MpvIpcClient` | core-audio | `UnixSocketMpvIpcClient` |
 | `AudioPlayer` | core-audio | `MpvAudioPlayer` (version-aware loadfile) |
 | `LocalStreamServer` | core-audio | `DefaultLocalStreamServer` (JDK `HttpServer`, Range/cache/broken-pipe) |
-| `StreamCachePort` | core-audio | M2: in-memory stub; M3: adapter над `CacheManager` |
+| `StreamCachePort` | core-audio | M2: stub; M3: `CacheManagerStreamCacheAdapter` в composition root |
 | `PlaybackController` | core-audio | `DefaultPlaybackController` (recovery + queue) |
-| `CacheDirectoryProvider` / `CacheManager` | core-storage | SQLite+FS адаптеры |
-| `MusicLibraryRepository` / `OfflineDownloadManager` | core-storage | SQLite-адаптеры |
+| `CacheDirectoryProvider` / `CacheManager` | core-storage | `DefaultCacheDirectoryProvider` / `DefaultCacheManager` |
+| `MusicLibraryRepository` / `OfflineDownloadManager` | core-storage | `SqliteMusicLibraryRepository` / `OfflineDownloadManager` (M4) |
 | `SettingsStore` / `SecretStore` | core-storage | `EncryptedSecretStore` + SQLite settings |
 | `MprisService` / `DirectoryPicker` / `SystemTrayService` | core-linux | dbus-java / portal / kdialog-zenity |
+| `GoogleAccountStore` (M4) | core-music | cookies + `SAPISIDHASH` через `SecretStore` |
+| `SecretStore` | core-storage | `EncryptedSecretStore` (AES-256-GCM, `0600`) |
 
 ## 4. Composition root и жизненный цикл
 
@@ -94,6 +98,7 @@ in-memory заглушка, в M3 — адаптер к `CacheManager`, кото
 4. `ResourceKeyRing` → `SubscriptionService` (+ кэш подписки).
 5. `OkHttpClient` + динамический `ProxySelector`, читающий `ProxyEndpointProvider`.
 6. `DefaultVpnController` (subscription + normalizer + ports + xray + pinger).
+   `GoogleAccountStore` (M4) — опционально, из EncryptedSecretStore.
 7. `CascadingStreamResolver` (использует тот же `OkHttpClient`).
 8. `MpvAudioPlayer` + `LocalStreamServer` + `DefaultPlaybackController`.
 9. `CascadingLyricsRepository`.
@@ -118,7 +123,12 @@ in-memory заглушка, в M3 — адаптер к `CacheManager`, кото
   если прокси доступен), ровно один alternativ-повтор.
 - Единый `OkHttpClient` (HTTP-прокси) передаётся во все сетевые адаптеры: InnerTube,
   `NewPipeExtractor.Downloader`, LRCLIB, YT lyrics; отдельные клиенты в обход прокси
-  запрещены (FR-MUS-9). `WEB_REMIX` дополнительно шлёт `Origin`,
+  запрещены (FR-MUS-9).
+- Аккаунт YouTube Music (M4): `GoogleAccountStore` читает cookies только из
+  `EncryptedSecretStore`; `InnerTubeAuthInterceptor` добавляет `Cookie`,
+  `Authorization: SAPISIDHASH <ts>_<sha1(...)>`, `X-Goog-AuthUser` к `WEB_REMIX`/`player`.
+  `yt-dlp` получает временный cookies-файл `0600` на один вызов. Секреты redacted,
+  не логируются (FR-ACC-7). `WEB_REMIX` дополнительно шлёт `Origin`,
   `X-YouTube-Client-Name: 67`, `X-YouTube-Client-Version`, `visitorData`; `gl`/`hl` —
   из настроек (FR-MUS-7).
 - Признаки региональной блокировки `music.youtube.com` (пусто/403/заглушка при `gl=RU`)
@@ -224,6 +234,8 @@ playNow(track)
 - Redacted `toString()` — обязательный приём для моделей с секретами; покрыто тестами.
 - Логи: фабрика `SafeLog` с allowlist-полями и явной маскировкой.
 - Ссылки/конфиги не передаются в UI-события/аналитику; исключены crash-репорты.
+- YouTube cookies/`SAPISIDHASH` — только `EncryptedSecretStore`; временный cookies-файл
+  для yt-dlp `0600` удаляется сразу после вызова; redacted `toString()` покрыт тестами.
 - Xray-конфиг: временный файл `0600`, удаляется в `finally` и в shutdown hook.
 
 ## 13. Конкурентность и таймауты
