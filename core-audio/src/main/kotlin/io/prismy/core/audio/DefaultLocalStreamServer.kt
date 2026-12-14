@@ -441,6 +441,7 @@ class DefaultLocalStreamServer(
     private fun completeSession(session: StreamSession) {
         session.finish()
         val extension = StreamMimeTypes.extensionFor(session.contentType, session.extension)
+        System.err.println("prismy-stream: videoId=${session.videoId} bytes=${session.downloaded} total=${session.contentLength} completed=true")
         try {
             cache.onCompleted(session.videoId, extension, session.downloaded, session.partFile)
         } catch (_: Exception) {

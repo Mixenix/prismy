@@ -23,8 +23,25 @@ class CacheManagerStreamCacheAdapter(
         return file.takeIf { it.startsWith(base) && Files.isRegularFile(it) }
     }
 
+    private fun log(videoId: String, sizeBytes: Long, result: String) {
+        System.err.println("prismy-autocache: videoId=$videoId bytes=$sizeBytes enabled=${enabled()} result=$result")
+    }
+
     override fun onCompleted(videoId: String, extension: String, sizeBytes: Long, file: Path) {
-        if (!enabled()) return
+        if (!enabled()) {
+            log(videoId, sizeBytes, "skipped:disabled")
+            return
+        }
+        try {
+            publish(videoId, extension, sizeBytes, file)
+            log(videoId, sizeBytes, "published")
+        } catch (failure: Exception) {
+            log(videoId, sizeBytes, "skipped:${failure::class.simpleName}")
+            throw failure
+        }
+    }
+
+    private fun publish(videoId: String, extension: String, sizeBytes: Long, file: Path) {
         runBlocking {
             val base = root().toAbsolutePath().normalize()
             val target = base.resolve("audio").resolve("$videoId.${extension.filter { it.isLetterOrDigit() }.ifBlank { "bin" }}")

@@ -522,13 +522,17 @@ core-lyrics 61, core-audio 86, core-linux 37, core-storage 83, cli 9), 0 пад�
    читаемый текст `#F1F5FF/#8FA3BF`, динамическая палитра с WCAG-контрастом; тема по
    умолчанию; DARK/AMOLED/LIGHT сохранены.
 
-**Результат M7 (актуально):** 486 тестов, 0 падений.
+**Результат M7 (актуально):** 488 тестов, 0 падений.
 - `verifyRuntime`: `release`/`MODULES`, `--limit-modules` на текущем JDK + упакованные jars;
   без `bash` и без копирования `java`.
 - Autocache: `CacheManagerStreamCacheAdapter` публикует завершённый поток в `audio/` +
   `cache_entries` (copy), `clen` fallback, reactive refresh через cache listener;
   `releaseCompletedParts()` вызывается при смене трека и удаляет `.part`; интеграционный
   тест переживает перезапуск и проверяет удаление `.part` без stop сервера.
+  Найденная живая причина пустого `audio/`: `DefaultLocalStreamServer` создавался без
+  `cache = cachePort` (NoOpStreamCachePort), поэтому `onCompleted` никогда не вызывался;
+  теперь адаптер передаётся в сервер. Добавлен безопасный лог
+  `prismy-autocache: videoId=... bytes=... enabled=... result=published|skipped:<reason>`.
 - Browser: Firefox/Zen/LibreWolf/Flatpak/Snap/macOS/Windows paths; Chromium через
   `yt-dlp --cookies-from-browser` с temp `0600`, `--proxy` активного HTTP-порта VPN и
   удалением; UI выбора браузера.

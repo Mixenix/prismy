@@ -4,7 +4,7 @@
 Compose for Desktop, с встроенным **per-app VPN** по подписке Happ (`happ://`) без TUN и
 без root, и с настраиваемой папкой кэша/оффлайна.
 
-Статус: **M0–M5 приняты (Linux v1.0)**, **M6/M7 реализованы** (486 тестов): Compose for Desktop UI, локальные плейлисты, быстрый visionOS-first резолвер и prefetch, аудио-качество, живой gl/hl, автообновление VPN-подписки, локальные MPRIS-обложки, автономный Linux-пакет и установка в KDE.
+Статус: **M0–M5 приняты (Linux v1.0)**, **M6/M7 реализованы** (488 тестов): Compose for Desktop UI, локальные плейлисты, быстрый visionOS-first резолвер и prefetch, аудио-качество, живой gl/hl, автообновление VPN-подписки, локальные MPRIS-обложки, автономный Linux-пакет и установка в KDE.
 
 Кроссплатформенность:
 - **Linux:** пакет `dist/prismy-linux.tar.gz` / `scripts/install-linux.sh` (готово).

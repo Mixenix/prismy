@@ -443,10 +443,18 @@ class AppContainer private constructor(
                     LocalLrcProvider(paths.cacheDir.resolve("lyrics")),
                 ),
             )
+            val cachePortHolder = java.util.concurrent.atomic.AtomicReference<AppContainer?>(null)
+            val cachePort = CacheManagerStreamCacheAdapter(
+                cache,
+                { cacheDirectory.currentRoot.value },
+                { cachePortHolder.get()?.autoCacheEnabled ?: loadedPreferences.autoCacheEnabled },
+                { cachePortHolder.get()?.notifyCacheChanged() },
+            )
             val server = DefaultLocalStreamServer(
                 client = musicClient,
                 resolver = resolver,
                 workingDirectory = paths.cacheDir.resolve("tmp"),
+                cache = cachePort,
             )
             val player = MpvAudioPlayer(
                 config = MpvPlayerConfig(
@@ -459,13 +467,6 @@ class AppContainer private constructor(
                     volumePercent = loadedPreferences.audio.volumePercent,
                     speed = loadedPreferences.audio.speed,
                 ),
-            )
-            val cachePortHolder = java.util.concurrent.atomic.AtomicReference<AppContainer?>(null)
-            val cachePort = CacheManagerStreamCacheAdapter(
-                cache,
-                { cacheDirectory.currentRoot.value },
-                { cachePortHolder.get()?.autoCacheEnabled ?: loadedPreferences.autoCacheEnabled },
-                { cachePortHolder.get()?.notifyCacheChanged() },
             )
             val playback = DefaultPlaybackController(
                 resolver = resolver,

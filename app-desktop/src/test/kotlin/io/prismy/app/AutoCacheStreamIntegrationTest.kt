@@ -98,4 +98,65 @@ class AutoCacheStreamIntegrationTest {
         }
         assertTrue(condition(), "condition not met within ${timeoutMs}ms")
     }
+    @Test
+    fun `chunked stream survives mpv range probe disconnect and commits full audio`() {
+        val upstream = MockWebServer()
+        val chunk = ByteArray(1_048_576) { (it % 251).toByte() }
+        val tail = ByteArray(524_288) { 7 }
+        upstream.enqueue(MockResponse().setResponseCode(200).setBody(okio.Buffer().write(chunk)))
+        upstream.enqueue(MockResponse().setResponseCode(200).setBody(okio.Buffer().write(tail)))
+        upstream.start()
+        try {
+            val cacheRoot = root.resolve("cache")
+            val database = SqliteDatabase.open(root.resolve("library.sqlite")).also { it.migrate() }
+            val manager = DefaultCacheManager(database, { cacheRoot }, { Long.MAX_VALUE }, Clock.systemUTC())
+            val chunkClient = OkHttpClient.Builder().build()
+            val client = OkHttpClient.Builder()
+                .addInterceptor(GooglevideoStreamInterceptor(hostSuffix = "localhost", chunkClient = chunkClient))
+                .build()
+            val total = 1_572_864L
+            val resolver = object : StreamResolver {
+                override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream = ResolvedStream(
+                    videoId = "big1",
+                    url = upstream.url("/videoplayback?clen=$total&c=VISIONOS").toString(),
+                    expiresAt = Instant.now().plusSeconds(3600),
+                    mimeType = "audio/webm",
+                    codec = "opus",
+                    bitrateKbps = 128,
+                    contentLengthBytes = total,
+                    itag = 251,
+                    source = StreamSource.INNERTUBE_VISIONOS,
+                )
+            }
+            val adapter = CacheManagerStreamCacheAdapter(manager, { cacheRoot }, { true })
+            val server = DefaultLocalStreamServer(client, resolver, cacheRoot.resolve("tmp"), adapter)
+            runBlockingTest { server.start() }
+            try {
+                val http = java.net.http.HttpClient.newHttpClient()
+                val probe = http.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI(server.urlFor("big1", "webm")))
+                        .header("Range", "bytes=0-").build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofInputStream(),
+                )
+                probe.body().close() // mpv closes its probe connection early; background download must continue
+                val full = http.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI(server.urlFor("big1", "webm"))).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+                )
+                assertEquals(200, full.statusCode())
+                assertEquals(total, full.body().size.toLong())
+                waitFor { runBlockingTest { manager.autoCache().any { it.videoId == "big1" } } }
+                val entry = runBlockingTest { assertNotNull(manager.autoCache().firstOrNull { it.videoId == "big1" }) }
+                assertEquals(total, Files.size(cacheRoot.resolve(entry.audioRelativePath)))
+                server.releaseCompletedParts()
+                assertFalse(Files.exists(cacheRoot.resolve("tmp/big1.part")))
+            } finally {
+                runBlockingTest { server.stop() }
+                database.close()
+            }
+        } finally {
+            upstream.shutdown()
+        }
+    }
+
 }

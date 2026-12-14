@@ -17,6 +17,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -42,6 +43,7 @@ fun OfflineScreen(state: AppState, modifier: Modifier = Modifier) {
     val root by state.cacheRoot.collectAsState()
     val available by state.cacheAvailable.collectAsState()
     val preferences by state.preferences.collectAsState()
+    LaunchedEffect(Unit) { state.refreshCache() }
     val autoCache by state.autoCache.collectAsState()
     var filter by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
 

@@ -82,35 +82,58 @@ object BrowserCookieImporter {
         }
     }
 
+    internal fun chromiumCommand(
+        binary: Path,
+        browser: Browser,
+        cookieFile: Path,
+        proxyUrl: String?,
+        os: OperatingSystem = OperatingSystem.current(),
+    ): List<String> {
+        val args = buildList {
+            add("--cookies-from-browser")
+            add(browser.id)
+            add("--cookies")
+            add(cookieFile.toString())
+            add("--skip-download")
+            if (!proxyUrl.isNullOrBlank()) {
+                add("--proxy")
+                add(proxyUrl)
+            }
+            add("https://music.youtube.com")
+        }
+        val name = binary.fileName.toString().lowercase()
+        return if (os == OperatingSystem.WINDOWS && (name.endsWith(".cmd") || name.endsWith(".bat"))) {
+            listOf("cmd.exe", "/c", binary.toString()) + args
+        } else {
+            listOf(binary.toString()) + args
+        }
+    }
+
     fun readChromium(
         browser: Browser,
         ytDlp: Path?,
         proxyUrl: String? = null,
         workingDirectory: Path = Files.createTempDirectory("prismy-browser-import"),
+        os: OperatingSystem = OperatingSystem.current(),
+        runner: ((List<String>, Path) -> Pair<Int, String>)? = null,
     ): Result<String> = runCatching {
         val binary = ytDlp ?: throw IllegalStateException("yt-dlp не найден. Установите yt-dlp или вставьте Cookie вручную.")
         val temp = Files.createTempFile("prismy-cookies-", ".txt")
         try {
             FilePermissions.restrictToOwner(temp)
-            val command = buildList {
-                add(binary.toString())
-                add("--cookies-from-browser")
-                add(browser.id)
-                add("--cookies")
-                add(temp.toString())
-                add("--skip-download")
-                if (!proxyUrl.isNullOrBlank()) {
-                    add("--proxy")
-                    add(proxyUrl)
-                }
-                add("https://music.youtube.com")
+            val command = chromiumCommand(binary, browser, temp, proxyUrl, os)
+            val (exitCode, output) = if (runner != null) {
+                runner(command, workingDirectory)
+            } else {
+                val process = ProcessBuilder(command)
+                    .directory(workingDirectory.toFile())
+                    .redirectErrorStream(true)
+                    .start()
+                val text = process.inputStream.bufferedReader().use { it.readText() }
+                val code = if (process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) process.exitValue() else -1
+                code to text
             }
-            val process = ProcessBuilder(command)
-                .directory(workingDirectory.toFile())
-                .redirectErrorStream(true)
-                .start()
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            if (!process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS) || process.exitValue() != 0) {
+            if (exitCode != 0) {
                 throw IllegalStateException("yt-dlp не смог прочитать ${browser.label}: ${output.take(200)}")
             }
             val raw = Files.readString(temp)
