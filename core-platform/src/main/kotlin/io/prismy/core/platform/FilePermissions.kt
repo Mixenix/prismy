@@ -12,12 +12,25 @@ import java.util.EnumSet
 
 /** Owner-only permissions that work on POSIX, macOS and NTFS. Never throws by design. */
 object FilePermissions {
+    fun aclPrincipals(path: Path): List<String> = try {
+        val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
+        view?.acl?.map { "${it.type()}:${it.principal().name}" }.orEmpty()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     fun isOwnerOnly(path: Path, os: OperatingSystem = OperatingSystem.current()): Boolean {
         return when (os) {
             OperatingSystem.WINDOWS -> try {
                 val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java) ?: return false
-                val user = System.getProperty("user.name")
-                view.acl.isNotEmpty() && view.acl.all { it.principal().name == user || it.principal().name == "$user@${System.getenv("USERDOMAIN") ?: ""}" }
+                val current = System.getProperty("user.name")
+                val domain = System.getenv("USERDOMAIN")
+                val accepted = buildSet {
+                    view.owner?.name?.let(::add)
+                    current?.takeIf { it.isNotBlank() }?.let(::add)
+                    if (!domain.isNullOrBlank()) current?.let { add("$it@$domain") }
+                }
+                view.acl.isNotEmpty() && view.acl.all { it.principal().name in accepted }
             } catch (_: Exception) {
                 false
             }
@@ -54,15 +67,28 @@ object FilePermissions {
     private fun restrictWindows(path: Path): Boolean = try {
         val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
             ?: return legacyOwnerOnly(path, isDirectory = Files.isDirectory(path))
-        val user = FileSystems.getDefault().userPrincipalLookupService
-            .lookupPrincipalByName(System.getProperty("user.name"))
-        val entry = AclEntry.newBuilder()
-            .setType(AclEntryType.ALLOW)
-            .setPrincipal(user)
-            .setPermissions(EnumSet.allOf(AclEntryPermission::class.java))
-            .build()
-        view.acl = listOf(entry)
-        true
+        val lookup = FileSystems.getDefault().userPrincipalLookupService
+        val current = runCatching { lookup.lookupPrincipalByName(System.getProperty("user.name")) }.getOrNull()
+        // On GitHub Windows runners aclView.owner is often BUILTIN\Administrators while
+        // user.name is runneradmin; grant both so the resulting ACL is genuinely owner-only.
+        val principals = listOfNotNull(view.owner, current).distinctBy { it.name }
+        view.acl = principals.map { principal ->
+            AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(principal)
+                .setPermissions(EnumSet.allOf(AclEntryPermission::class.java))
+                .build()
+        }
+        if (isOwnerOnly(path, OperatingSystem.WINDOWS)) return true
+        // Windows may keep inherited ACEs after setAcl; explicitly disable inheritance and
+        // grant full control to the runner's user (icacls is available on all Windows runners).
+        runCatching {
+            ProcessBuilder(
+                "icacls", path.toString(), "/inheritance:r",
+                "/grant:r", "${System.getProperty("user.name")}:(F)",
+            ).redirectErrorStream(true).start().waitFor()
+        }
+        isOwnerOnly(path, OperatingSystem.WINDOWS)
     } catch (_: Exception) {
         legacyOwnerOnly(path, isDirectory = Files.isDirectory(path))
     }

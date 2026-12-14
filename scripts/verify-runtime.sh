@@ -14,6 +14,9 @@ if [[ -d "$bundle/Contents" ]]; then
   app_bundle="$bundle"
 elif [[ -d "$bundle/Prismy.app/Contents" ]]; then
   app_bundle="$bundle/Prismy.app"
+elif [[ "$(basename "$bundle")" == "Prismy" && -d "$(dirname "$bundle")/Prismy.app/Contents" ]]; then
+  # Gradle passes .../app/Prismy while jpackage on macOS writes .../app/Prismy.app.
+  app_bundle="$(dirname "$bundle")/Prismy.app"
 else
   app_bundle=""
 fi
@@ -45,4 +48,4 @@ if [[ -x "$runtime_java" ]]; then
 fi
 # The launcher probe executes the actual packaged runtime and starts DefaultLocalStreamServer
 # on a free port; this catches missing JDK modules even when jpackage stripped native commands.
-PRISMY_VERIFY_RUNTIME=1 "$bundle/bin/Prismy"
+PRISMY_VERIFY_RUNTIME=1 "$launcher"

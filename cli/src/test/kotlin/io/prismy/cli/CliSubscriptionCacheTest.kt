@@ -47,8 +47,14 @@ class CliSubscriptionCacheTest {
         val payload = directory.resolve("subscription.bin")
         val key = directory.resolve("subscription.key")
         if (OperatingSystem.current() == OperatingSystem.WINDOWS) {
-            assertTrue(FilePermissions.isOwnerOnly(payload))
-            assertTrue(FilePermissions.isOwnerOnly(key))
+            assertTrue(
+                FilePermissions.isOwnerOnly(payload),
+                "payload ACL: ${FilePermissions.aclPrincipals(payload)}",
+            )
+            assertTrue(
+                FilePermissions.isOwnerOnly(key),
+                "key ACL: ${FilePermissions.aclPrincipals(key)}",
+            )
         } else {
             assertEquals(
                 setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
