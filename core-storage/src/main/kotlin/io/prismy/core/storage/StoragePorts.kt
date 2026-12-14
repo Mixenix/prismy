@@ -21,6 +21,8 @@ interface CacheManager {
 
     suspend fun pinned(): List<CacheEntry>
 
+    suspend fun autoCache(): List<CacheEntry>
+
     suspend fun registerAutoCache(entry: CacheEntry)
 
     suspend fun pinOffline(entry: CacheEntry)
@@ -62,6 +64,9 @@ interface MusicLibraryRepository {
     suspend fun history(limit: Int = 100): List<HistoryEntry>
 
     suspend fun recordPlay(track: Track)
+
+    /** Clears the listening history only; downloads and cache stay intact. */
+    suspend fun clearHistory()
 }
 
 interface OfflineDownloadManager {

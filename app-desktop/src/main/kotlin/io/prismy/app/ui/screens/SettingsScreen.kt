@@ -237,6 +237,14 @@ fun SettingsScreen(state: AppState, modifier: Modifier = Modifier) {
                             )
                         }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Автокэшировать прослушанные треки", Modifier.weight(1f))
+                        Switch(checked = preferences.autoCacheEnabled, onCheckedChange = state::setAutoCacheEnabled)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Оффлайн-режим (только локальная музыка)", Modifier.weight(1f))
+                        Switch(checked = preferences.offlineMode, onCheckedChange = state::setOfflineMode)
+                    }
                     Text("Качество аудио", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AudioQuality.entries.forEach { quality ->
@@ -268,6 +276,7 @@ fun SettingsScreen(state: AppState, modifier: Modifier = Modifier) {
                         AppTheme.entries.forEach { theme ->
                             Pill(
                                 when (theme) {
+                                    AppTheme.PLASMA_OVERDOSE -> "Plasma Overdose"
                                     AppTheme.DARK -> "Dark"
                                     AppTheme.AMOLED -> "AMOLED"
                                     AppTheme.LIGHT -> "Light"

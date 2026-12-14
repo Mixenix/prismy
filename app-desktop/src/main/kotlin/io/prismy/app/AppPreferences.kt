@@ -6,7 +6,7 @@ import io.prismy.core.storage.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-enum class AppTheme { DARK, AMOLED, LIGHT }
+enum class AppTheme { PLASMA_OVERDOSE, DARK, AMOLED, LIGHT }
 
 enum class VpnRestoreMode { DIRECT, PROXIED }
 
@@ -20,7 +20,7 @@ data class AudioPreferences(
 )
 
 data class UiPreferences(
-    val theme: AppTheme = AppTheme.DARK,
+    val theme: AppTheme = AppTheme.PLASMA_OVERDOSE,
     val dynamicColors: Boolean = true,
     val gl: String = "US",
     val hl: String = "ru",
@@ -28,6 +28,7 @@ data class UiPreferences(
     val lastLocationId: String? = null,
     val forceProxyAll: Boolean = true,
     val autoCacheEnabled: Boolean = true,
+    val offlineMode: Boolean = false,
     val cacheLimitBytes: Long = 2L * 1024 * 1024 * 1024,
     val audioQuality: AudioQuality = AudioQuality.STANDARD,
     val audio: AudioPreferences = AudioPreferences(),
@@ -38,7 +39,7 @@ class AppPreferences(private val settings: SettingsStore) {
 
     suspend fun load(): UiPreferences = withContext(Dispatchers.IO) {
         UiPreferences(
-            theme = read("app.theme")?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.DARK,
+            theme = read("app.theme")?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.PLASMA_OVERDOSE,
             dynamicColors = read("app.dynamicColors")?.toBooleanStrictOrNull() ?: true,
             gl = read("music.gl") ?: "US",
             hl = read("music.hl") ?: "ru",
@@ -47,6 +48,7 @@ class AppPreferences(private val settings: SettingsStore) {
             lastLocationId = read("vpn.lastLocation")?.takeIf { it.isNotBlank() },
             forceProxyAll = read("vpn.forceProxyAll")?.toBooleanStrictOrNull() ?: true,
             autoCacheEnabled = read("cache.autoEnabled")?.toBooleanStrictOrNull() ?: true,
+            offlineMode = read("app.offlineMode")?.toBooleanStrictOrNull() ?: false,
             cacheLimitBytes = read("cache.limitBytes")?.toLongOrNull() ?: 2L * 1024 * 1024 * 1024,
             audioQuality = read("audio.quality")?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() }
                 ?: AudioQuality.STANDARD,
@@ -85,6 +87,8 @@ class AppPreferences(private val settings: SettingsStore) {
     suspend fun saveCacheLimit(bytes: Long) = write("cache.limitBytes", bytes.toString())
 
     suspend fun saveAutoCache(enabled: Boolean) = write("cache.autoEnabled", enabled.toString())
+
+    suspend fun saveOfflineMode(enabled: Boolean) = write("app.offlineMode", enabled.toString())
 
     suspend fun saveAudioQuality(quality: AudioQuality) = write("audio.quality", quality.name)
 

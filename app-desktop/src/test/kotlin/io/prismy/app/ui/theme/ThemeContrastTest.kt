@@ -30,3 +30,16 @@ class ThemeContrastTest {
         assertTrue(ColorUtils.contrastRatio(readable, background) >= ColorUtils.MIN_TEXT_CONTRAST)
     }
 }
+
+class PlasmaOverdoseThemeTest {
+    @Test
+    fun `plasma overdose colors keep text readable`() {
+        val background = Color(0xFF090C12)
+        val onBackground = Color(0xFFF1F5FF)
+        val secondary = Color(0xFF8FA3BF)
+        val cyan = Color(0xFF00D4FF)
+        assertTrue(ColorUtils.contrastRatio(onBackground, background) >= ColorUtils.MIN_TEXT_CONTRAST)
+        assertTrue(ColorUtils.contrastRatio(secondary, background) >= ColorUtils.MIN_TEXT_CONTRAST)
+        assertTrue(ColorUtils.contrastRatio(ColorUtils.ensureContrast(cyan, background), background) >= ColorUtils.MIN_TEXT_CONTRAST)
+    }
+}

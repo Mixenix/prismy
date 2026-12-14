@@ -102,15 +102,52 @@ tasks.register("prepareRuntimeLauncher") {
     }
 }
 
-tasks.register<Exec>("verifyRuntime") {
+tasks.register("verifyRuntime") {
     dependsOn("prepareRuntimeLauncher")
-    commandLine(
-        "bash",
-        rootProject.file("scripts/verify-runtime.sh").absolutePath,
-        project.file("build/compose/binaries/main/app/Prismy").absolutePath,
-        System.getProperty("java.home"),
-    )
+    doLast {
+        val os = org.gradle.internal.os.OperatingSystem.current()
+        val appRoot = project.file("build/compose/binaries/main/app")
+        val bundle: java.io.File
+        val javaExecutable: java.io.File
+        val classpath: String
+        if (os.isMacOsX) {
+            val candidate = appRoot.resolve("Prismy.app")
+            bundle = if (candidate.isDirectory) candidate else appRoot.resolve("Prismy/Prismy.app")
+            javaExecutable = bundle.resolve("Contents/runtime/Contents/Home/bin/java")
+            classpath = bundle.resolve("Contents/app/*").path
+        } else if (os.isWindows) {
+            bundle = appRoot.resolve("Prismy")
+            javaExecutable = bundle.resolve("runtime/bin/java.exe")
+            classpath = bundle.resolve("app/*").path
+        } else {
+            bundle = appRoot.resolve("Prismy")
+            javaExecutable = bundle.resolve("lib/runtime/bin/java")
+            classpath = bundle.resolve("lib/app/*").path
+        }
+        if (!bundle.isDirectory) throw GradleException("packaged bundle not found: ${bundle.absolutePath}")
+        if (!javaExecutable.isFile) throw GradleException("packaged runtime java not found: ${javaExecutable.absolutePath}")
+        fun run(vararg args: String): Int {
+            val process = ProcessBuilder(listOf(javaExecutable.absolutePath, *args))
+                .directory(bundle)
+                .redirectErrorStream(true)
+                .start()
+            process.inputStream.bufferedReader().use { reader ->
+                reader.lineSequence().forEach { println(it) }
+            }
+            return process.waitFor()
+        }
+        val modules = run("--list-modules")
+        if (modules != 0) throw GradleException("packaged runtime --list-modules failed (${modules})")
+        val modulesOutput = ProcessBuilder(javaExecutable.absolutePath, "--list-modules")
+            .redirectErrorStream(true).start().inputStream.bufferedReader().readText()
+        for (required in listOf("jdk.httpserver@", "java.sql@", "java.net.http@", "jdk.crypto.ec@")) {
+            if (!modulesOutput.contains(required)) throw GradleException("missing jlink module: $required")
+        }
+        val probe = run("-cp", classpath, "io.prismy.app.RuntimeProbeMainKt")
+        if (probe != 0) throw GradleException("packaged RuntimeProbe failed (${probe})")
+    }
 }
+
 
 tasks.register<Exec>("packageLinuxTar") {
     dependsOn("createDistributable", "verifyRuntime")

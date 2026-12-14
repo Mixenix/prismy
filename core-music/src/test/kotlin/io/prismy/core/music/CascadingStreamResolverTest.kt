@@ -1,6 +1,7 @@
 package io.prismy.core.music
 
 import io.prismy.core.music.newpipe.NewPipeGateway
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import java.time.Clock
 import java.time.Instant
@@ -132,5 +133,55 @@ class CascadingStreamResolverTest {
             resolveCalls++
             return resolved
         }
+    }
+}
+
+class ResolverSpeedTest {
+    private val clock = Clock.fixed(Instant.parse("2026-12-13T12:00:00Z"), ZoneOffset.UTC)
+
+    private fun stream(videoId: String) = ResolvedStream(
+        videoId = videoId,
+        url = "https://media.invalid/$videoId",
+        expiresAt = clock.instant().plusSeconds(3600),
+        mimeType = "audio/webm",
+        codec = "opus",
+        bitrateKbps = 128,
+        contentLengthBytes = 100,
+        itag = 251,
+        source = StreamSource.INNERTUBE_VISIONOS,
+    )
+
+    @Test
+    fun `concurrent resolves for one video share one provider call`() = runTest {
+        var calls = 0
+        val resolver = CascadingStreamResolver(
+            innerTube = { _, _ ->
+                calls++
+                kotlinx.coroutines.delay(100)
+                stream("same")
+            },
+            clock = clock,
+        )
+        kotlinx.coroutines.coroutineScope {
+            val first = async { resolver.resolve("same", AudioQuality.STANDARD) }
+            val second = async { resolver.resolve("same", AudioQuality.STANDARD) }
+            assertEquals(first.await().url, second.await().url)
+        }
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `bot check puts source into a thirty minute backoff`() = runTest {
+        var calls = 0
+        val resolver = CascadingStreamResolver(
+            innerTube = { _, _ ->
+                calls++
+                throw MusicError.LoginRequired()
+            },
+            clock = clock,
+        )
+        assertFailsWith<MusicError.AllStreamSourcesExhausted> { resolver.resolve("a", AudioQuality.STANDARD) }
+        assertFailsWith<MusicError.AllStreamSourcesExhausted> { resolver.resolve("b", AudioQuality.STANDARD) }
+        assertEquals(1, calls)
     }
 }

@@ -82,11 +82,12 @@ object FilePermissions {
         if (isOwnerOnly(path, OperatingSystem.WINDOWS)) return true
         // Windows may keep inherited ACEs after setAcl; explicitly disable inheritance and
         // grant full control to the runner's user (icacls is available on all Windows runners).
-        runCatching {
+        try {
             ProcessBuilder(
                 "icacls", path.toString(), "/inheritance:r",
                 "/grant:r", "${System.getProperty("user.name")}:(F)",
             ).redirectErrorStream(true).start().waitFor()
+        } catch (_: Exception) {
         }
         isOwnerOnly(path, OperatingSystem.WINDOWS)
     } catch (_: Exception) {

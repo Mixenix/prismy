@@ -111,6 +111,20 @@ class DefaultCacheManagerTest {
     }
 
     @Test
+    fun `auto cache and pinned lists are separate`() = runTest {
+        val cache = manager()
+        writeTestFile(cacheRoot, "audio/auto.webm")
+        writeTestFile(cacheRoot, "audio/pinned.webm")
+        cache.registerAutoCache(testCacheEntry("auto", sizeBytes = 20))
+        cache.pinOffline(testCacheEntry("pinned", sizeBytes = 30, pinned = true))
+
+        assertEquals(listOf("auto"), cache.autoCache().map { it.videoId })
+        assertEquals(listOf("pinned"), cache.pinned().map { it.videoId })
+        assertEquals(20, cache.stats().autoCacheBytes)
+        assertEquals(30, cache.stats().pinnedBytes)
+    }
+
+    @Test
     fun `pins and unpins entries`() = runTest {
         val cache = manager()
         writeTestFile(cacheRoot, "audio/track.webm")

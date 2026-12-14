@@ -134,6 +134,8 @@ class AppState(
     val cacheAvailable: StateFlow<Boolean> = mutableCacheAvailable.asStateFlow()
     private val mutablePinned = MutableStateFlow<List<CacheEntry>>(emptyList())
     val pinned: StateFlow<List<CacheEntry>> = mutablePinned.asStateFlow()
+    private val mutableAutoCache = kotlinx.coroutines.flow.MutableStateFlow<List<CacheEntry>>(emptyList())
+    val autoCache: StateFlow<List<CacheEntry>> = mutableAutoCache.asStateFlow()
 
     val downloads: StateFlow<List<OfflineDownload>> = container.offline.downloads
     val playback = container.playback.playbackState
@@ -251,6 +253,10 @@ class AppState(
     }
 
     fun refreshHome() {
+        if (preferences.value.offlineMode) {
+            mutableHome.value = LoadState.Ready(emptyList())
+            return
+        }
         mutableHome.value = LoadState.Loading
         scope.launch {
             runCatching { container.music.repository.home() }
@@ -262,6 +268,22 @@ class AppState(
     }
 
     fun refreshLibrary() {
+        if (preferences.value.offlineMode) {
+            scope.launch {
+                val favorites = runCatching { container.library.favorites() }.getOrDefault(emptyList())
+                val playlists = runCatching { container.library.playlists() }.getOrDefault(emptyList())
+                val history = runCatching { container.library.history() }.getOrDefault(emptyList())
+                mutableFavoriteIds.value = favorites.mapTo(HashSet()) { it.videoId }
+                mutableLibrary.value = LibraryUi(
+                    loading = false,
+                    error = null,
+                    favorites = favorites,
+                    playlists = playlists,
+                    history = history,
+                )
+            }
+            return
+        }
         mutableLibrary.value = mutableLibrary.value.copy(loading = true, error = null)
         scope.launch {
             val favorites = runCatching { container.library.favorites() }.getOrDefault(emptyList())
@@ -287,6 +309,7 @@ class AppState(
         scope.launch {
             runCatching { container.cache.stats() }.onSuccess { mutableCacheStats.value = it }
             runCatching { container.cache.pinned() }.onSuccess { mutablePinned.value = it }
+            runCatching { container.cache.autoCache() }.onSuccess { mutableAutoCache.value = it }
             mutableCacheAvailable.value = runCatching {
                 container.cacheDirectory.inspect(cacheRoot.value).writable
             }.getOrDefault(false)
@@ -300,12 +323,21 @@ class AppState(
             runCatching {
                 container.playback.setQueue(tracks, tracks.indexOf(track).coerceAtLeast(0))
                 container.playback.playNow(track)
+                prefetchNeighbours(track)
                 runCatching { container.library.recordPlay(track) }
             }.onFailure { showMessage(it.userMessage("Не удалось воспроизвести очередь")) }
         }
     }
 
     fun play(track: Track, context: List<Track>? = null) {
+        if (preferences.value.offlineMode) {
+            scope.launch {
+                runCatching { container.cache.find(track.videoId) }.getOrNull()?.let { entry ->
+                    playCached(entry)
+                } ?: showMessage("Оффлайн-режим: трек не найден в локальном кэше")
+            }
+            return
+        }
         scope.launch {
             runCatching {
                 if (context != null && context.isNotEmpty()) {
@@ -313,8 +345,21 @@ class AppState(
                     container.playback.setQueue(context, index)
                 }
                 container.playback.playNow(track)
+                prefetchNeighbours(track)
                 runCatching { container.library.recordPlay(track) }
             }.onFailure { showMessage(it.userMessage("Не удалось воспроизвести трек")) }
+        }
+    }
+
+    private fun prefetchNeighbours(track: Track) {
+        val items = queue.value.items
+        val index = items.indexOfFirst { it.videoId == track.videoId }
+        val next = items.getOrNull(index + 1)
+        val afterNext = items.getOrNull(index + 2)
+        val quality = container.currentPreferences.audioQuality
+        scope.launch {
+            next?.let { track -> try { container.prefetcher.prefetch(track, quality) } catch (_: Exception) {} }
+            afterNext?.let { track -> try { container.prefetcher.prefetch(track, quality) } catch (_: Exception) {} }
         }
     }
 
@@ -575,6 +620,7 @@ class AppState(
                 accountSession.refresh()
                 accountSession.closeDialog()
                 showMessage("Аккаунт подключён: $it")
+                refreshHome()
                 refreshLibrary()
                 onDone(true)
             }.onFailure {
@@ -584,11 +630,36 @@ class AppState(
         }
     }
 
+    fun openBrowserLogin() {
+        if (!io.prismy.app.PlatformShell.openUrl("https://music.youtube.com/")) {
+            showMessage("Не удалось открыть браузер")
+        }
+    }
+
+    fun importFirefoxCookies(onDone: (Boolean) -> Unit = {}) {
+        scope.launch {
+            io.prismy.app.FirefoxCookieReader.read()
+                .onSuccess { raw ->
+                    if (raw.lines().size <= 1) {
+                        showMessage("В Firefox нет cookies YouTube. Войдите в music.youtube.com и повторите.")
+                        onDone(false)
+                    } else {
+                        importCookies(raw, onDone)
+                    }
+                }
+                .onFailure {
+                    showMessage("Не удалось прочитать Firefox: ${it.message ?: "профиль не найден"}")
+                    onDone(false)
+                }
+        }
+    }
+
     fun logoutAccount() {
         scope.launch {
             container.logoutAccount()
             accountSession.refresh()
             showMessage("Аккаунт отключён")
+            refreshHome()
             refreshLibrary()
         }
     }
@@ -625,7 +696,21 @@ class AppState(
 
     fun setAutoCacheEnabled(enabled: Boolean) {
         updatePreferences { it.copy(autoCacheEnabled = enabled) }
+        container.autoCacheEnabled = enabled
         scope.launch { container.preferences.saveAutoCache(enabled) }
+    }
+
+    fun setOfflineMode(enabled: Boolean) {
+        updatePreferences { it.copy(offlineMode = enabled) }
+        scope.launch { container.preferences.saveOfflineMode(enabled) }
+    }
+
+    fun pin(entry: CacheEntry) {
+        scope.launch {
+            runCatching { container.cache.pinOffline(entry) }
+                .onSuccess { refreshCache(); showMessage("Трек закреплён оффлайн") }
+                .onFailure { showMessage("Не удалось закрепить трек") }
+        }
     }
 
     fun setForceProxyAll(enabled: Boolean) {

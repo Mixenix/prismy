@@ -109,6 +109,7 @@ fun PrismyRoot(
 
     PrismyTheme(
         mode = when (preferences.theme) {
+            AppTheme.PLASMA_OVERDOSE -> ThemeMode.PLASMA_OVERDOSE
             AppTheme.DARK -> ThemeMode.DARK
             AppTheme.AMOLED -> ThemeMode.AMOLED
             AppTheme.LIGHT -> ThemeMode.LIGHT

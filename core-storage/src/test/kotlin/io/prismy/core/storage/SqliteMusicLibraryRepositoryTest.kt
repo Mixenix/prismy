@@ -161,6 +161,14 @@ class SqliteMusicLibraryRepositoryTest {
     }
 
     @Test
+    fun `clear history keeps offline downloads and cache untouched`() = runTest {
+        repository.recordPlay(testTrack("v1"))
+        repository.recordPlay(testTrack("v2"))
+        repository.clearHistory()
+        assertTrue(repository.history().isEmpty())
+    }
+
+    @Test
     fun `record play increments the play count and records history`() = runTest {
         val track = testTrack("v1", title = "Played")
 

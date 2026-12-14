@@ -282,6 +282,14 @@ class SqliteMusicLibraryRepository(
         }
     }
 
+    override suspend fun clearHistory() {
+        io {
+            database.withConnection { connection ->
+                connection.prepareStatement("DELETE FROM history").use { it.executeUpdate() }
+            }
+        }
+    }
+
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
     private fun upsertTrack(connection: Connection, track: Track, addedAt: Instant) {

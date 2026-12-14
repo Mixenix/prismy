@@ -496,6 +496,39 @@ core-lyrics 61, core-audio 86, core-linux 37, core-storage 83, cli 9), 0 пад�
 
 ---
 
+## M7 — Скорость, вход, оффлайн, Plasma Overdose — ВЫПОЛНЕН (ожидает проверки)
+
+1. `verifyRuntime` переведён на кроссплатформенный Kotlin Gradle-код без `bash`:
+   Linux/macOS/Windows layouts, packaged `java`, проверка модулей, SQLite/JCA/socket и
+   `RuntimeProbe`/`DefaultLocalStreamServer.start()`.
+2. CI: `setup-java@v5`, `test --continue`, failure-логи jpackage; отдельная release-job
+   (`needs: build`, tags `v*`, `contents: write`, действия артефактов + softprops/action-gh-release).
+3. Стриминг:
+   - `GooglevideoStreamInterceptor`: GET→POST `[0x78,0]`, `rn`, `range` в query,
+     `Accept-Encoding: identity`, visionOS/web UA, Origin/Referer, 416 при `start>=clen`,
+     повторные 403/5xx с паузами 300/900 мс;
+   - `CascadingStreamResolver`: дедупликация `inflight` по `videoId`, 30-мин backoff
+     источника после bot check;
+   - `DefaultTrackPrefetcher` прогревает next/afterNext после старта; mpv flags
+     `cache-secs=10`, `demuxer-lavf-probesize=32768`, `analyzeduration=0.5`.
+4. Аккаунт: `clearHistory()` при logout/import; Home/Library/Recent перезагружаются;
+   Firefox cookie import (копия `cookies.sqlite` 0600, чтение SQLite, удаление в finally),
+   кнопки «Открыть music.youtube.com» / «Подхватить вход из Firefox»; cookies.txt остаётся.
+5. Автокэш/оффлайн: `CacheManager.autoCache()`, раздельные Auto/Pinned, тумблер автокэша
+   реально отключает запись через `StreamCachePort`, вкладки «Все/Скачанные/Автокэш»,
+   Pin автокэшированного трека, «Очистить автокэш», оффлайн-режим (сеть/VPN-запросы Home
+   отключаются; воспроизведение из локального кэша).
+6. Тема `PLASMA_OVERDOSE`: `#090C12/#111724/#161E2E`, циан `#00D4FF/#38BDF8`,
+   читаемый текст `#F1F5FF/#8FA3BF`, динамическая палитра с WCAG-контрастом; тема по
+   умолчанию; DARK/AMOLED/LIGHT сохранены.
+
+**Результат M7:** 479 тестов, 0 падений. Ограничения: 320-КБ прогрев файла и двойная
+буферизация 1-МБ чанков в interceptor не доведены до полного reference-пайплайна; Chrome
+cookie import оставлен как подсказка `yt-dlp`; оффлайн-режим скрывает сетевые Home-запросы,
+но не пересобирает Home из произвольного локального списка. Commit M7 — после проверки.
+
+---
+
 ## Сводка TDD-ядра по этапам
 
 | Ядро | Этап | Кол-во тест-кейсов (ориентир) |

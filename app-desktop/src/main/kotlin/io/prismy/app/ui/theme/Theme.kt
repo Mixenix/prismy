@@ -20,7 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-enum class ThemeMode { DARK, AMOLED, LIGHT }
+enum class ThemeMode { PLASMA_OVERDOSE, DARK, AMOLED, LIGHT }
 
 data class ArtPalette(
     val primary: Color = Color(0xFFF5F5F7),
@@ -72,6 +72,45 @@ fun PrismyTheme(
                 inverseOnSurface = Color(0xFFF5F5F7),
                 error = Color(0xFFB3261E),
                 onError = Color.White,
+            )
+        }
+        ThemeMode.PLASMA_OVERDOSE -> {
+            val background = Color(0xFF090C12)
+            val surface = Color(0xFF111724)
+            val elevated = Color(0xFF161E2E)
+            val cyan = Color(0xFF00D4FF)
+            val primary = accent?.primary?.let {
+                ColorUtils.ensureContrast(ColorUtils.mix(cyan, it, 0.35f), background, ColorUtils.MIN_TEXT_CONTRAST)
+            } ?: ColorUtils.ensureContrast(cyan, background, ColorUtils.MIN_TEXT_CONTRAST)
+            val secondary = accent?.secondary?.let {
+                ColorUtils.ensureContrast(it, background, ColorUtils.MIN_TEXT_CONTRAST)
+            } ?: Color(0xFF8FA3BF)
+            val tertiary = accent?.tertiary?.let {
+                ColorUtils.ensureContrast(it, background, ColorUtils.MIN_TEXT_CONTRAST)
+            } ?: Color(0xFF38BDF8)
+            darkColorScheme(
+                primary = primary,
+                onPrimary = ColorUtils.readableInk(primary),
+                primaryContainer = Color(0xFF10283A),
+                onPrimaryContainer = Color(0xFFE7F8FF),
+                secondary = secondary,
+                onSecondary = ColorUtils.readableInk(secondary),
+                secondaryContainer = elevated,
+                onSecondaryContainer = Color(0xFFF1F5FF),
+                tertiary = tertiary,
+                onTertiary = ColorUtils.readableInk(tertiary),
+                background = background,
+                onBackground = Color(0xFFF1F5FF),
+                surface = surface,
+                onSurface = Color(0xFFF1F5FF),
+                surfaceVariant = elevated,
+                onSurfaceVariant = Color(0xFF8FA3BF),
+                outline = Color(0x2A52C8FF),
+                outlineVariant = Color(0x6638BDF8),
+                inverseSurface = Color(0xFF1D283A),
+                inverseOnSurface = Color(0xFFF1F5FF),
+                error = Color(0xFFFFB4AB),
+                onError = Color(0xFF3A0907),
             )
         }
         ThemeMode.DARK, ThemeMode.AMOLED -> {

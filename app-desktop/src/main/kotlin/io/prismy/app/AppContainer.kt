@@ -152,6 +152,7 @@ class AppContainer private constructor(
     val imageClient: OkHttpClient,
     val musicSettings: MusicClientSettings,
     val offline: DefaultOfflineDownloadManager,
+    val prefetcher: io.prismy.core.music.TrackPrefetcher,
     val directoryPicker: DirectoryPicker,
     val mpris: MprisService,
     val xrayBinary: Path? = null,
@@ -162,6 +163,7 @@ class AppContainer private constructor(
 
     @Volatile
     var currentPreferences: UiPreferences = UiPreferences()
+    @Volatile var autoCacheEnabled: Boolean = true
 
     private val closed = AtomicBoolean(false)
     private var mprisStarted = false
@@ -267,12 +269,16 @@ class AppContainer private constructor(
                 dataSyncId = info.dataSyncId,
             )
             val accountInfo = GoogleAccountInfoFetcher(imageClient).fetch(withSession)
+            library.clearHistory()
             accountStore.importCookies(withSession, accountInfo?.name)
             accountInfo?.name?.takeIf { it.isNotBlank() } ?: "YouTube Music"
         }
     }
 
-    suspend fun logoutAccount() = accountStore.clear()
+    suspend fun logoutAccount() {
+        library.clearHistory()
+        accountStore.clear()
+    }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -384,7 +390,10 @@ class AppContainer private constructor(
             val vpn: VpnController = vpnController
 
             val baseClient = HttpClientFactory.create(endpointProvider, 10_000, 20_000)
-            val musicClient = baseClient.newBuilder().addInterceptor(InnerTubeAuthInterceptor(accountStore)).build()
+            val musicClient = baseClient.newBuilder()
+                .addInterceptor(io.prismy.core.audio.GooglevideoStreamInterceptor())
+                .addInterceptor(InnerTubeAuthInterceptor(accountStore))
+                .build()
             val musicSettings = MusicClientSettings(gl = loadedPreferences.gl, hl = loadedPreferences.hl)
             val bootstrap = InnerTubeBootstrap(musicClient, musicSettings)
             val innertubeHttp = InnerTubeHttp(musicClient, bootstrap, musicSettings, accountStore)
@@ -432,7 +441,12 @@ class AppContainer private constructor(
                     speed = loadedPreferences.audio.speed,
                 ),
             )
-            val cachePort = AppStreamCacheAdapter(cache, { cacheDirectory.currentRoot.value })
+            val cachePortHolder = java.util.concurrent.atomic.AtomicReference<AppContainer?>(null)
+            val cachePort = AppStreamCacheAdapter(
+                cache,
+                { cacheDirectory.currentRoot.value },
+                { cachePortHolder.get()?.autoCacheEnabled ?: loadedPreferences.autoCacheEnabled },
+            )
             val playback = DefaultPlaybackController(
                 resolver = resolver,
                 server = server,
@@ -479,6 +493,7 @@ class AppContainer private constructor(
                 imageClient = musicClient,
                 musicSettings = musicSettings,
                 offline = offline,
+                prefetcher = prefetcher,
                 directoryPicker = PlatformDirectoryPicker(),
                 mpris = mpris,
                 xrayBinary = installation?.binary,
@@ -487,6 +502,8 @@ class AppContainer private constructor(
                 tray = null,
             )
             container.currentPreferences = loadedPreferences
+            container.autoCacheEnabled = loadedPreferences.autoCacheEnabled
+            cachePortHolder.set(container)
             (container.playback as? io.prismy.core.audio.DefaultPlaybackController)?.apply {
                 trackPrefetcher = prefetcher
                 audioQualityProvider = { container.currentPreferences.audioQuality }
@@ -582,6 +599,7 @@ private class AppMprisListener(private val playback: PlaybackController) : Mpris
 private class AppStreamCacheAdapter(
     private val cache: CacheManager,
     private val root: () -> Path,
+    private val enabled: () -> Boolean,
 ) : StreamCachePort {
     override fun cachedFile(videoId: String): Path? {
         val entry = kotlinx.coroutines.runBlocking { cache.find(videoId) } ?: return null
@@ -591,6 +609,7 @@ private class AppStreamCacheAdapter(
     }
 
     override fun onCompleted(videoId: String, extension: String, sizeBytes: Long, file: Path) {
+        if (!enabled()) return
         kotlinx.coroutines.runBlocking {
             val base = root().toAbsolutePath().normalize()
             val target = base.resolve("audio").resolve("$videoId.${extension.filter { it.isLetterOrDigit() }.ifBlank { "bin" }}")

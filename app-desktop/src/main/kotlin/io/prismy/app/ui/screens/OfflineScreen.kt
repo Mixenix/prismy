@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -41,6 +42,8 @@ fun OfflineScreen(state: AppState, modifier: Modifier = Modifier) {
     val root by state.cacheRoot.collectAsState()
     val available by state.cacheAvailable.collectAsState()
     val preferences by state.preferences.collectAsState()
+    val autoCache by state.autoCache.collectAsState()
+    var filter by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(horizontal = 34.dp),
@@ -48,8 +51,17 @@ fun OfflineScreen(state: AppState, modifier: Modifier = Modifier) {
     ) {
         item {
             Spacer(Modifier.height(18.dp))
-            Text("Оффлайн", style = MaterialTheme.typography.headlineLarge)
-            Text("Скачанные треки и активные загрузки", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Оффлайн", style = MaterialTheme.typography.headlineLarge)
+                    Text("Скачанные треки, автокэш и активные загрузки", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                io.prismy.app.ui.components.Pill(
+                    if (preferences.offlineMode) "Оффлайн-режим: вкл" else "Оффлайн-режим: выкл",
+                    selected = preferences.offlineMode,
+                    onClick = { state.setOfflineMode(!preferences.offlineMode) },
+                )
+            }
         }
         item {
             GlassCard(Modifier.fillMaxWidth()) {
@@ -94,6 +106,14 @@ fun OfflineScreen(state: AppState, modifier: Modifier = Modifier) {
                 }
             }
         }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Все локальные", "Скачанные", "Автокэш").forEachIndexed { index, label ->
+                    io.prismy.app.ui.components.Pill(label, selected = filter == index, onClick = { filter = index })
+                }
+                io.prismy.app.ui.components.Pill("Очистить автокэш") { state.clearAutoCache() }
+            }
+        }
         item { SectionHeader("Активные загрузки") }
         val active = downloads.filter { it.state == DownloadState.QUEUED || it.state == DownloadState.DOWNLOADING }
         if (active.isEmpty()) {
@@ -105,8 +125,16 @@ fun OfflineScreen(state: AppState, modifier: Modifier = Modifier) {
                 DownloadRow(item) { state.cancelDownload(item.track.videoId) }
             }
         }
-        item { SectionHeader("Скачано (pinned)") }
-        if (pinned.isEmpty()) {
+        item { SectionHeader(if (filter == 2) "Автокэш" else "Скачано (pinned)") }
+        if (filter == 2) {
+            if (autoCache.isEmpty()) {
+                item { EmptyState("Автокэш пуст", "Включите автокэширование и послушайте треки.", icon = PrismIcon.DOWNLOAD) }
+            } else {
+                items(autoCache, key = { it.videoId }) { entry ->
+                    PinnedRow(entry, onPlay = { state.playCached(entry) }, onRemove = { state.pin(entry) }, auto = true)
+                }
+            }
+        } else if (pinned.isEmpty()) {
             item {
                 EmptyState(
                     "Оффлайн-треков нет",
@@ -154,7 +182,7 @@ private fun DownloadRow(item: OfflineDownload, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun PinnedRow(entry: CacheEntry, onPlay: () -> Unit, onRemove: () -> Unit) {
+private fun PinnedRow(entry: CacheEntry, onPlay: () -> Unit, onRemove: () -> Unit, auto: Boolean = false) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -168,6 +196,11 @@ private fun PinnedRow(entry: CacheEntry, onPlay: () -> Unit, onRemove: () -> Uni
             )
         }
         io.prismy.app.ui.components.GhostIconButton(PrismIcon.PLAY, "Играть", Modifier.size(32.dp), onClick = onPlay)
-        io.prismy.app.ui.components.GhostIconButton(icon = PrismIcon.DOWNLOAD, "Снять с оффлайн", Modifier.size(32.dp), onClick = onRemove)
+        io.prismy.app.ui.components.GhostIconButton(
+            icon = PrismIcon.DOWNLOAD,
+            if (auto) "Закрепить (Pin)" else "Снять с оффлайн",
+            Modifier.size(32.dp),
+            onClick = onRemove,
+        )
     }
 }

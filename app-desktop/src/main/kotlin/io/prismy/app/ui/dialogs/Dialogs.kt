@@ -202,6 +202,20 @@ fun AccountDialog(state: AppState, loader: ProxiedImageLoader) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        Text("Вход через браузер", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill("Открыть music.youtube.com в браузере") { state.openBrowserLogin() }
+            Pill("Подхватить вход из Firefox") {
+                busy = true
+                state.importFirefoxCookies { busy = false }
+            }
+        }
+        Text(
+            "Chrome/Brave/Chromium: установите yt-dlp и импортируйте cookies.txt ниже.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text("Или строка Cookie", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
         ImportField(
             value = cookies,
             onValueChange = state.drafts::setCookies,
