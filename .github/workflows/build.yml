@@ -78,8 +78,10 @@ jobs:
         with:
           name: prismy-${{ runner.os }}
           path: |
-            dist/*
-            app-desktop/build/compose/binaries/main/**
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.dmg
+            dist/*.msi
           if-no-files-found: error
   release:
     needs: build
@@ -94,4 +96,8 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**
+          files: |
+            artifacts/*.tar.gz
+            artifacts/*.zip
+            artifacts/*.dmg
+            artifacts/*.msi
