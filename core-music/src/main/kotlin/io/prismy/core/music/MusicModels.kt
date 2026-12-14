@@ -59,9 +59,16 @@ sealed interface MediaItem {
     }
 }
 
+data class HomeChip(
+    val title: String,
+    val browseId: String? = null,
+    val params: String? = null,
+)
+
 data class HomeSection(
     val title: String,
     val items: List<MediaItem>,
+    val chips: List<HomeChip> = emptyList(),
 )
 
 enum class SearchFilter {

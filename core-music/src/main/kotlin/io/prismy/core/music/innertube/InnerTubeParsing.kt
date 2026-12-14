@@ -1,5 +1,6 @@
 package io.prismy.core.music.innertube
 
+import io.prismy.core.music.HomeChip
 import io.prismy.core.music.HomeSection
 import io.prismy.core.music.MediaItem
 import io.prismy.core.music.Playlist
@@ -48,7 +49,18 @@ internal object InnerTubeParsing {
                 .map(MediaItem::Song)
             if (items.isNotEmpty()) sections += HomeSection(title, items)
         }
-        return sections.distinctBy { it.title to it.items.map(MediaItem::id) }
+        val chips = root.collectNamedObjects("chipCloudChipRenderer")
+            .mapNotNull { chip ->
+                val title = chip.obj("text")?.runsText()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val browse = chip.obj("navigationEndpoint")?.obj("browseEndpoint")
+                HomeChip(title, browse?.string("browseId"), browse?.string("params"))
+            }
+            .distinctBy { it.title }
+        val distinct = sections.distinctBy { it.title to it.items.map(MediaItem::id) }.toMutableList()
+        if (chips.isNotEmpty() && distinct.isNotEmpty()) {
+            distinct[0] = distinct[0].copy(chips = chips)
+        }
+        return distinct
     }
 
     fun continuationToken(root: JsonObject): String? {

@@ -6,6 +6,10 @@ class DefaultMusicRepository(
 
     override suspend fun home(): List<HomeSection> = api.home()
 
+    override suspend fun homeForChip(chip: HomeChip): List<HomeSection> = api.homeForChip(chip)
+
+    override suspend fun explore(): List<HomeSection> = api.explore()
+
     override suspend fun search(query: String, filter: SearchFilter): SearchResult =
         api.search(query, filter)
 

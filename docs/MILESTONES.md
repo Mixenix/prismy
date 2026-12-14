@@ -522,10 +522,27 @@ core-lyrics 61, core-audio 86, core-linux 37, core-storage 83, cli 9), 0 пад�
    читаемый текст `#F1F5FF/#8FA3BF`, динамическая палитра с WCAG-контрастом; тема по
    умолчанию; DARK/AMOLED/LIGHT сохранены.
 
-**Результат M7:** 479 тестов, 0 падений. Ограничения: 320-КБ прогрев файла и двойная
-буферизация 1-МБ чанков в interceptor не доведены до полного reference-пайплайна; Chrome
-cookie import оставлен как подсказка `yt-dlp`; оффлайн-режим скрывает сетевые Home-запросы,
-но не пересобирает Home из произвольного локального списка. Commit M7 — после проверки.
+**Результат M7 (актуально):** 486 тестов, 0 падений.
+- `verifyRuntime`: `release`/`MODULES`, `--limit-modules` на текущем JDK + упакованные jars;
+  без `bash` и без копирования `java`.
+- Autocache: `CacheManagerStreamCacheAdapter` публикует завершённый поток в `audio/` +
+  `cache_entries` (copy), `clen` fallback, reactive refresh через cache listener;
+  `releaseCompletedParts()` вызывается при смене трека и удаляет `.part`; интеграционный
+  тест переживает перезапуск и проверяет удаление `.part` без stop сервера.
+- Browser: Firefox/Zen/LibreWolf/Flatpak/Snap/macOS/Windows paths; Chromium через
+  `yt-dlp --cookies-from-browser` с temp `0600`, `--proxy` активного HTTP-порта VPN и
+  удалением; UI выбора браузера.
+- Streaming: полноценный 1-МБ `ChunkedBody` c double-buffer prefetch (MockWebServer test),
+  resolver dedup/backoff, mpv tuning; chunkClient подключён к `GooglevideoStreamInterceptor`
+  в AppContainer; `PlaybackYieldGate` (8 с, 150 мс) подключён к prefetcher/playback.
+  320-КБ `.part` прогрев следующего трека остаётся ограничением (реализованы URL-prefetch
+  и yield-gate).
+- Home: continuation + `FEmusic_explore`, Quick Picks `musicShelfRenderer`; mood-чипы
+  хранят `browseId`/`params` и делают реальный `browse`; переключатель «Для вас / Обзор и
+  новинки» переключает `FEmusic_home` / `FEmusic_explore`; повторный клик сбрасывает чип.
+- Plasma Overdose: пастельная лавандово-розовая светлая тема, индиго-рамки/текст,
+  ретро-углы; DARK/AMOLED/LIGHT не изменены.
+Commit M7 — после проверки.
 
 ---
 

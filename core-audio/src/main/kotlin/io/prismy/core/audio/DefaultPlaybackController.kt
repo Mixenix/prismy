@@ -41,6 +41,7 @@ class DefaultPlaybackController(
     /** Connected by the composition root: next-track prefetch and selected audio quality. */
     var trackPrefetcher: TrackPrefetcher? = null
     var audioQualityProvider: () -> AudioQuality = { AudioQuality.STANDARD }
+    var yieldGate: PlaybackYieldGate? = null
 
     private val engine = PlaybackQueueEngine(random)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -60,6 +61,10 @@ class DefaultPlaybackController(
         scope.launch {
             player.state.collect { state ->
                 _playbackState.value = state.copy(track = playingTrack ?: state.track)
+                when (state.status) {
+                    PlaybackStatus.LOADING, PlaybackStatus.BUFFERING -> yieldGate?.markStarting()
+                    else -> yieldGate?.markStarted()
+                }
                 maybePrefetchNext(state)
             }
         }

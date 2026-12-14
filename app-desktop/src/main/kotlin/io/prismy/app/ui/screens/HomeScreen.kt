@@ -49,6 +49,9 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val home by state.home.collectAsState()
+    val exploreHome by state.exploreHome.collectAsState()
+    val homeExplore by state.homeExplore.collectAsState()
+    val activeChip by state.activeChip.collectAsState()
     val library by state.library.collectAsState()
     val account by state.account.collectAsState()
     val playback by state.playback.collectAsState()
@@ -84,8 +87,12 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                io.prismy.app.ui.components.GhostIconButton(PrismIcon.REFRESH, "Обновить", Modifier.size(40.dp)) {
-                    state.refreshHome()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Pill("Для вас", selected = !homeExplore, onClick = { state.setHomeExplore(false) })
+                    Pill("Обзор и новинки", selected = homeExplore, onClick = { state.setHomeExplore(true) })
+                    io.prismy.app.ui.components.GhostIconButton(PrismIcon.REFRESH, "Обновить", Modifier.size(40.dp)) {
+                        state.refreshHome()
+                    }
                 }
             }
         }
@@ -105,7 +112,7 @@ fun HomeScreen(
             }
         }
 
-        when (val value = home) {
+        when (val value = if (homeExplore) exploreHome else home) {
             LoadState.Loading -> {
                 items(4) {
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -119,6 +126,16 @@ fun HomeScreen(
                 ErrorState(value.message, onRetry = state::refreshHome)
             }
             is LoadState.Ready -> {
+                val chips = value.value.flatMap { it.chips }.distinctBy { it.title }
+                if (chips.isNotEmpty()) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            chips.forEach { chip ->
+                                Pill(chip.title, selected = activeChip?.title == chip.title, onClick = { state.selectHomeChip(chip) })
+                            }
+                        }
+                    }
+                }
                 if (value.value.isEmpty()) {
                     item {
                         EmptyState(

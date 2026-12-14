@@ -205,13 +205,21 @@ fun AccountDialog(state: AppState, loader: ProxiedImageLoader) {
         Text("Вход через браузер", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill("Открыть music.youtube.com в браузере") { state.openBrowserLogin() }
-            Pill("Подхватить вход из Firefox") {
+        }
+        var browserId by remember { mutableStateOf("firefox") }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            io.prismy.app.BrowserCookieImporter.browsers.forEach { browser ->
+                Pill(browser.label, selected = browserId == browser.id, onClick = { browserId = browser.id })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Подхватить вход из браузера") {
                 busy = true
-                state.importFirefoxCookies { busy = false }
+                state.importBrowserCookies(browserId) { busy = false }
             }
         }
         Text(
-            "Chrome/Brave/Chromium: установите yt-dlp и импортируйте cookies.txt ниже.",
+            "Chrome/Brave/Chromium требуют yt-dlp; Firefox/Zen/LibreWolf читаются напрямую. Ручной Cookie/cookies.txt — запасной вариант.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

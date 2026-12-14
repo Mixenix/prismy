@@ -297,6 +297,7 @@ class DefaultLocalStreamServer(
         exchange.sendResponseHeaders(status, responseLength)
 
         var channel: FileChannel? = null
+        session.beginRead()
         try {
             channel = FileChannel.open(session.partFile, StandardOpenOption.READ)
             val output = exchange.responseBody
@@ -325,6 +326,7 @@ class DefaultLocalStreamServer(
                 channel?.close()
             } catch (_: IOException) {
             }
+            session.endRead()
         }
     }
 
@@ -387,7 +389,7 @@ class DefaultLocalStreamServer(
                     if (!response.isSuccessful) {
                         throw IOException("upstream returned ${response.code}")
                     }
-                    val total = totalLength(response, resumeFrom) ?: stream.contentLengthBytes ?: -1
+                    val total = totalLength(response, resumeFrom, stream) ?: stream.contentLengthBytes ?: -1
                     session.beginMetadata(response.header("Content-Type"), total)
                     val body = response.body.byteStream()
                     if (resumeFrom > 0 && response.code == HTTP_OK) {
@@ -446,6 +448,13 @@ class DefaultLocalStreamServer(
         }
     }
 
+    /** Drops completed .part files that no live response is reading; called when a track is switched. */
+    fun releaseCompletedParts() {
+        sessions.values.forEach { session ->
+            if (session.isCompleted) session.deletePartIfUnused()
+        }
+    }
+
     private fun fetchHeadMetadata(videoId: String): UpstreamMetadata? {
         repeat(HEAD_ATTEMPTS) {
             val stream = try {
@@ -480,13 +489,17 @@ class DefaultLocalStreamServer(
             config.upstreamHeaders.forEach { (name, value) -> header(name, value) }
         }
 
-    private fun totalLength(response: Response, resumeFrom: Long): Long? {
+    private fun totalLength(response: Response, resumeFrom: Long, stream: ResolvedStream? = null): Long? {
         response.header("Content-Range")?.let { value ->
             CONTENT_RANGE_TOTAL.find(value)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
         }
+        // googlevideo POST responses may omit Content-Length; clen in the signed URL is authoritative.
+        val clen = response.request.url.queryParameter("clen")?.toLongOrNull()
+            ?: stream?.url?.let { java.net.URI(it).rawQuery }
+                ?.split('&')?.firstOrNull { it.startsWith("clen=") }?.substringAfter('=')?.toLongOrNull()
         val bodyLength = response.body.contentLength()
-        if (bodyLength < 0) return null
-        return if (response.code == HTTP_PARTIAL_CONTENT) resumeFrom + bodyLength else bodyLength
+        if (bodyLength >= 0) return if (response.code == HTTP_PARTIAL_CONTENT) resumeFrom + bodyLength else bodyLength
+        return clen
     }
 
     private fun skipFully(input: InputStream, count: Long): Long {
@@ -579,6 +592,8 @@ class DefaultLocalStreamServer(
         @Volatile
         var aborted: Boolean = false
 
+        private val readerCount = java.util.concurrent.atomic.AtomicInteger(0)
+
         @Volatile
         var metadataReady: Boolean = false
 
@@ -633,6 +648,23 @@ class DefaultLocalStreamServer(
             downloaded += length
             changed.signalAll()
             true
+        }
+
+        fun beginRead() {
+            readerCount.incrementAndGet()
+        }
+
+        fun endRead() {
+            readerCount.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+        }
+
+        fun deletePartIfUnused() {
+            if (readerCount.get() == 0) {
+                try {
+                    java.nio.file.Files.deleteIfExists(partFile)
+                } catch (_: IOException) {
+                }
+            }
         }
 
         fun finish() {

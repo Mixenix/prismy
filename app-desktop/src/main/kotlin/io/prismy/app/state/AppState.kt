@@ -17,6 +17,7 @@ import io.prismy.core.music.AlbumPage
 import io.prismy.core.music.ArtistPage
 import io.prismy.core.music.AudioQuality
 import io.prismy.core.music.PlaylistPage
+import io.prismy.core.music.HomeChip
 import io.prismy.core.music.HomeSection
 import io.prismy.core.music.MediaItem
 import io.prismy.core.music.Playlist
@@ -113,6 +114,12 @@ class AppState(
 
     private val mutableHome = MutableStateFlow<LoadState<List<HomeSection>>>(LoadState.Loading)
     val home: StateFlow<LoadState<List<HomeSection>>> = mutableHome.asStateFlow()
+    private val mutableExploreHome = MutableStateFlow<LoadState<List<HomeSection>>>(LoadState.Ready(emptyList()))
+    val exploreHome: StateFlow<LoadState<List<HomeSection>>> = mutableExploreHome.asStateFlow()
+    private val mutableHomeExplore = MutableStateFlow(false)
+    val homeExplore: StateFlow<Boolean> = mutableHomeExplore.asStateFlow()
+    private val mutableActiveChip = MutableStateFlow<HomeChip?>(null)
+    val activeChip: StateFlow<HomeChip?> = mutableActiveChip.asStateFlow()
 
     private val mutableLibrary = MutableStateFlow(LibraryUi(loading = true))
     val library: StateFlow<LibraryUi> = mutableLibrary.asStateFlow()
@@ -183,6 +190,7 @@ class AppState(
         val current = container.currentPreferences
         mutablePreferences.value = current
         accountSession.refresh()
+        container.addCacheListener { refreshCache() }
         observePlayer()
         observeDownloads()
         observeVpn()
@@ -257,14 +265,40 @@ class AppState(
             mutableHome.value = LoadState.Ready(emptyList())
             return
         }
+        val explore = mutableHomeExplore.value
+        val chip = mutableActiveChip.value
+        if (explore) {
+            mutableExploreHome.value = LoadState.Loading
+            scope.launch {
+                runCatching { container.music.repository.explore() }
+                    .onSuccess { mutableExploreHome.value = LoadState.Ready(it) }
+                    .onFailure { mutableExploreHome.value = LoadState.Failed(it.userMessage("Не удалось загрузить обзор")) }
+            }
+            return
+        }
         mutableHome.value = LoadState.Loading
         scope.launch {
-            runCatching { container.music.repository.home() }
+            runCatching {
+                if (chip != null) container.music.repository.homeForChip(chip)
+                else container.music.repository.home()
+            }
                 .onSuccess { mutableHome.value = LoadState.Ready(it) }
                 .onFailure {
                     mutableHome.value = LoadState.Failed(it.userMessage("Не удалось загрузить главную"))
                 }
         }
+    }
+
+    fun setHomeExplore(enabled: Boolean) {
+        mutableHomeExplore.value = enabled
+        mutableActiveChip.value = null
+        refreshHome()
+    }
+
+    fun selectHomeChip(chip: HomeChip) {
+        mutableHomeExplore.value = false
+        mutableActiveChip.value = if (mutableActiveChip.value?.title == chip.title) null else chip
+        refreshHome()
     }
 
     fun refreshLibrary() {
@@ -636,6 +670,24 @@ class AppState(
         }
     }
 
+    fun importBrowserCookies(browserId: String, onDone: (Boolean) -> Unit = {}) {
+        val browser = io.prismy.app.BrowserCookieImporter.browsers.firstOrNull { it.id == browserId } ?: return
+        scope.launch {
+            val proxyUrl = (container.vpn.state.value as? io.prismy.core.vpn.VpnState.Running)
+                ?.endpoint?.httpPort?.let { "http://127.0.0.1:$it" }
+            val result = if (browser.chromium) {
+                io.prismy.app.BrowserCookieImporter.readChromium(browser, container.ytDlpBinary, proxyUrl)
+            } else {
+                io.prismy.app.BrowserCookieImporter.readFirefox()
+            }
+            result.onSuccess { importCookies(it, onDone) }
+                .onFailure {
+                    showMessage("Не удалось получить cookies ${browser.label}: ${it.message ?: "браузер не найден"}")
+                    onDone(false)
+                }
+        }
+    }
+
     fun importFirefoxCookies(onDone: (Boolean) -> Unit = {}) {
         scope.launch {
             io.prismy.app.FirefoxCookieReader.read()
@@ -863,6 +915,7 @@ class AppState(
                 .map { it.track }
                 .distinctUntilChanged()
                 .collect { track ->
+                    container.releaseCompletedStreamParts()
                     isFavorite(track)
                     if (track == null) {
                         mutableLyrics.value = LoadState.Ready(null)

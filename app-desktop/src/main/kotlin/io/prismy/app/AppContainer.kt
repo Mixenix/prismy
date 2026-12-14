@@ -167,6 +167,24 @@ class AppContainer private constructor(
 
     private val closed = AtomicBoolean(false)
     private var mprisStarted = false
+    private val cacheListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    fun releaseCompletedStreamParts() {
+        streamServer.releaseCompletedParts()
+    }
+
+    fun addCacheListener(listener: () -> Unit) {
+        cacheListeners.add(listener)
+    }
+
+    fun notifyCacheChanged() {
+        cacheListeners.forEach { listener ->
+            try {
+                listener()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     val cacheRoot: Path get() = cacheDirectory.currentRoot.value
 
@@ -390,8 +408,9 @@ class AppContainer private constructor(
             val vpn: VpnController = vpnController
 
             val baseClient = HttpClientFactory.create(endpointProvider, 10_000, 20_000)
+            val streamChunkClient = baseClient.newBuilder().build()
             val musicClient = baseClient.newBuilder()
-                .addInterceptor(io.prismy.core.audio.GooglevideoStreamInterceptor())
+                .addInterceptor(io.prismy.core.audio.GooglevideoStreamInterceptor(chunkClient = streamChunkClient))
                 .addInterceptor(InnerTubeAuthInterceptor(accountStore))
                 .build()
             val musicSettings = MusicClientSettings(gl = loadedPreferences.gl, hl = loadedPreferences.hl)
@@ -442,10 +461,11 @@ class AppContainer private constructor(
                 ),
             )
             val cachePortHolder = java.util.concurrent.atomic.AtomicReference<AppContainer?>(null)
-            val cachePort = AppStreamCacheAdapter(
+            val cachePort = CacheManagerStreamCacheAdapter(
                 cache,
                 { cacheDirectory.currentRoot.value },
                 { cachePortHolder.get()?.autoCacheEnabled ?: loadedPreferences.autoCacheEnabled },
+                { cachePortHolder.get()?.notifyCacheChanged() },
             )
             val playback = DefaultPlaybackController(
                 resolver = resolver,
@@ -470,7 +490,12 @@ class AppContainer private constructor(
             } else {
                 NoOpMprisService()
             }
-            val prefetcher = DefaultTrackPrefetcher(resolver, scope)
+            val playbackGate = io.prismy.core.audio.PlaybackYieldGate()
+            val prefetcher = DefaultTrackPrefetcher(
+                resolver = resolver,
+                scope = scope,
+                yieldToPlaying = { playbackGate.awaitPlaying() },
+            )
             val container = AppContainer(
                 paths = paths,
                 scope = scope,
@@ -506,6 +531,7 @@ class AppContainer private constructor(
             cachePortHolder.set(container)
             (container.playback as? io.prismy.core.audio.DefaultPlaybackController)?.apply {
                 trackPrefetcher = prefetcher
+                yieldGate = playbackGate
                 audioQualityProvider = { container.currentPreferences.audioQuality }
             }
             container.streamServer.audioQualityProvider = { container.currentPreferences.audioQuality }
@@ -594,40 +620,6 @@ private class AppMprisListener(private val playback: PlaybackController) : Mpris
         },
     )
     override suspend fun onSetShuffle(shuffle: Boolean) = playback.setShuffle(shuffle)
-}
-
-private class AppStreamCacheAdapter(
-    private val cache: CacheManager,
-    private val root: () -> Path,
-    private val enabled: () -> Boolean,
-) : StreamCachePort {
-    override fun cachedFile(videoId: String): Path? {
-        val entry = kotlinx.coroutines.runBlocking { cache.find(videoId) } ?: return null
-        val base = root().toAbsolutePath().normalize()
-        val file = base.resolve(entry.audioRelativePath).normalize()
-        return file.takeIf { it.startsWith(base) && Files.isRegularFile(it) }
-    }
-
-    override fun onCompleted(videoId: String, extension: String, sizeBytes: Long, file: Path) {
-        if (!enabled()) return
-        kotlinx.coroutines.runBlocking {
-            val base = root().toAbsolutePath().normalize()
-            val target = base.resolve("audio").resolve("$videoId.${extension.filter { it.isLetterOrDigit() }.ifBlank { "bin" }}")
-            Files.createDirectories(target.parent)
-            Files.move(file, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            cache.registerAutoCache(
-                CacheEntry(
-                    videoId = videoId,
-                    audioRelativePath = "audio/${target.fileName}",
-                    sizeBytes = if (sizeBytes > 0) sizeBytes else runCatching { Files.size(target) }.getOrDefault(0),
-                    lastAccessedAt = Instant.now(),
-                    pinnedOffline = false,
-                    title = videoId,
-                    artist = "",
-                ),
-            )
-        }
-    }
 }
 
 private class AppOfflineContentSource(

@@ -5,7 +5,19 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
+import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -18,6 +30,8 @@ class GooglevideoStreamInterceptor(
     private val webUserAgent: String = WEB_UA,
     private val retryPausesMs: List<Long> = listOf(300L, 900L),
     private val hostSuffix: String = "googlevideo.com",
+    private val chunkClient: okhttp3.OkHttpClient? = null,
+    private val chunkSize: Long = 1_048_576L,
 ) : Interceptor {
     private val requestNumber = AtomicInteger(0)
 
@@ -38,6 +52,21 @@ class GooglevideoStreamInterceptor(
                 .build()
         }
         val translated = streamRequest(original, range)
+        val start = range?.first ?: 0L
+        val end = range?.second ?: clen?.minus(1)
+        if (chunkClient != null && clen != null && end != null && start <= end && end - start + 1 > chunkSize) {
+            val firstEnd = minOf(end, start + chunkSize - 1)
+            val first = chain.proceed(streamRequest(original, start to firstEnd))
+            if (!first.isSuccessful) return first
+            val length = end - start + 1
+            return first.newBuilder()
+                .code(206).message("Partial Content")
+                .removeHeader("Content-Length").removeHeader("Content-Range")
+                .header("Content-Length", length.toString())
+                .header("Content-Range", "bytes $start-$end/$clen")
+                .body(ChunkedBody(first, start, end, original))
+                .build()
+        }
         var response = sendWithRetry(chain, translated)
         // OkHttp's interceptor contract is sync; retry transient refusals without restarting the track.
         if (response.code == 403 && retryPausesMs.isNotEmpty()) {
@@ -60,6 +89,95 @@ class GooglevideoStreamInterceptor(
             return builder.build()
         }
         return response
+    }
+
+    private inner class ChunkedBody(
+        first: Response,
+        private val start: Long,
+        private val end: Long,
+        private val base: Request,
+    ) : ResponseBody() {
+        private val type = first.body.contentType()
+        private var current: Response? = first
+        private var pos = start
+        private var currentEnd = minOf(end, start + chunkSize - 1)
+        private var next: Pair<Long, Future<Response>>? = null
+
+        private fun fetch(from: Long): Future<Response> {
+            val to = minOf(end, from + chunkSize - 1)
+            val future = CompletableFuture<Response>()
+            val call = chunkClient!!.newCall(streamRequest(base, from to to))
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) { future.completeExceptionally(e) }
+                override fun onResponse(call: okhttp3.Call, response: Response) {
+                    if (!future.complete(response)) response.close()
+                }
+            })
+            return future
+        }
+
+        private fun prefetch() {
+            val from = currentEnd + 1
+            if (from <= end && next == null) next = from to fetch(from)
+        }
+
+        private fun open() {
+            current?.close()
+            current = null
+            val pending = next?.takeIf { it.first == pos }
+            next = null
+            val response = try {
+                (pending?.second ?: fetch(pos)).get()
+            } catch (e: ExecutionException) {
+                throw (e.cause as? IOException) ?: IOException(e.cause)
+            } catch (e: InterruptedException) {
+                throw java.io.InterruptedIOException()
+            }
+            if (!response.isSuccessful) {
+                response.close()
+                throw IOException("stream chunk at $pos failed with HTTP ${response.code}")
+            }
+            current = response
+            currentEnd = minOf(end, pos + chunkSize - 1)
+        }
+
+        private val source = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (pos > end) return -1
+                while (true) {
+                    val response = current ?: run { open(); current!! }
+                    if (next == null) prefetch()
+                    val n = response.body.source().read(sink, minOf(byteCount, end - pos + 1))
+                    if (n > 0) {
+                        pos += n
+                        return n
+                    }
+                    if (pos > end) return -1
+                    response.close()
+                    current = null
+                }
+            }
+
+            override fun timeout(): Timeout = Timeout.NONE
+
+            override fun close() {
+                current?.close()
+                next?.second?.let { future ->
+                    future.cancel(true)
+                    if (future.isDone && !future.isCancelled) {
+                        try {
+                            future.get().close()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                next = null
+            }
+        }.buffer()
+
+        override fun contentType() = type
+        override fun contentLength(): Long = end - start + 1
+        override fun source(): BufferedSource = source
     }
 
     private fun sendWithRetry(chain: Interceptor.Chain, request: Request): Response {

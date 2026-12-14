@@ -4,7 +4,9 @@ import io.prismy.core.music.Album
 import io.prismy.core.music.AlbumPage
 import io.prismy.core.music.Artist
 import io.prismy.core.music.ArtistPage
+import io.prismy.core.music.HomeChip
 import io.prismy.core.music.HomeSection
+import io.prismy.core.music.MediaItem
 import io.prismy.core.music.MusicApi
 import io.prismy.core.music.MusicError
 import io.prismy.core.music.Playlist
@@ -184,9 +186,49 @@ class InnerTubeMusicApi(
         return result.take(limit)
     }
 
-    private suspend fun browseHome(): List<HomeSection> = try {
-        val root = http.webPost("browse", buildJsonObject { put("browseId", "FEmusic_home") })
-        InnerTubeParsing.parseHomeSections(root)
+    override suspend fun explore(): List<HomeSection> = browseHome(browseId = "FEmusic_explore", includeExplore = false)
+
+    override suspend fun homeForChip(chip: HomeChip): List<HomeSection> {
+        val browseId = chip.browseId?.takeIf { it.isNotBlank() } ?: "FEmusic_home"
+        return browseHome(browseId = browseId, params = chip.params, includeExplore = false)
+    }
+
+    private suspend fun browseHome(
+        browseId: String = "FEmusic_home",
+        params: String? = null,
+        includeExplore: Boolean = true,
+    ): List<HomeSection> = try {
+        var root = http.webPost(
+            "browse",
+            buildJsonObject {
+                put("browseId", browseId)
+                if (!params.isNullOrBlank()) put("params", params)
+            },
+        )
+        val sections = InnerTubeParsing.parseHomeSections(root).toMutableList()
+        // Pull one continuation page so the first screen contains fresh rows.
+        try {
+            val token = InnerTubeParsing.continuationToken(root)
+            if (token != null) {
+                root = http.webPost(
+                    "browse",
+                    buildJsonObject {
+                        put("continuation", token)
+                    },
+                )
+                sections += InnerTubeParsing.parseHomeSections(root)
+            }
+        } catch (_: Exception) {
+        }
+        // Explore supplies new albums/singles/charts even for anonymous sessions.
+        if (includeExplore) {
+            try {
+                val explore = browse("FEmusic_explore")
+                sections += InnerTubeParsing.parseHomeSections(explore)
+            } catch (_: Exception) {
+            }
+        }
+        sections.distinctBy { it.title to it.items.map(MediaItem::id) }
     } catch (error: MusicError) {
         emptyList()
     }

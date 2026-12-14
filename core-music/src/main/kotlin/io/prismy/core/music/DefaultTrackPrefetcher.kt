@@ -17,6 +17,7 @@ class DefaultTrackPrefetcher(
     private val resolver: StreamResolver,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val maxConcurrent: Int = 2,
+    private val yieldToPlaying: suspend () -> Unit = {},
 ) : TrackPrefetcher {
 
     private val semaphore = Semaphore(maxConcurrent.coerceAtLeast(1))
@@ -26,6 +27,7 @@ class DefaultTrackPrefetcher(
         if (inFlight.containsKey(track.videoId)) return
         val job = scope.launch {
             try {
+                yieldToPlaying()
                 semaphore.withPermit {
                     runCatching { resolver.resolve(track.videoId, quality) }
                 }

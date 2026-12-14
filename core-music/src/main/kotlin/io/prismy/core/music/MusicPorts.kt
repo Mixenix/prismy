@@ -7,6 +7,10 @@ interface MusicApi {
 
     suspend fun home(): List<HomeSection>
 
+    suspend fun homeForChip(chip: HomeChip): List<HomeSection> = home()
+
+    suspend fun explore(): List<HomeSection> = emptyList()
+
     suspend fun quickPicks(): List<HomeSection>
 
     suspend fun album(albumId: String): AlbumPage
@@ -28,6 +32,10 @@ interface MusicApi {
 
 interface MusicRepository {
     suspend fun home(): List<HomeSection>
+
+    suspend fun homeForChip(chip: HomeChip): List<HomeSection> = home()
+
+    suspend fun explore(): List<HomeSection> = emptyList()
 
     suspend fun search(query: String, filter: SearchFilter = SearchFilter.ALL): SearchResult
 

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -14,6 +15,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -75,42 +77,43 @@ fun PrismyTheme(
             )
         }
         ThemeMode.PLASMA_OVERDOSE -> {
-            val background = Color(0xFF090C12)
-            val surface = Color(0xFF111724)
-            val elevated = Color(0xFF161E2E)
-            val cyan = Color(0xFF00D4FF)
-            val primary = accent?.primary?.let {
-                ColorUtils.ensureContrast(ColorUtils.mix(cyan, it, 0.35f), background, ColorUtils.MIN_TEXT_CONTRAST)
-            } ?: ColorUtils.ensureContrast(cyan, background, ColorUtils.MIN_TEXT_CONTRAST)
+            val background = Color(0xFFF7F0FF)
+            val surface = Color(0xFFFFFBFD)
+            val elevated = Color(0xFFF3E8FF)
+            val indigo = Color(0xFF4B32A8)
+            val text = Color(0xFF2E1B75)
+            val muted = Color(0xFF6956A8)
+            val pink = Color(0xFFF4B8E4)
+            val primary = ColorUtils.ensureContrast(Color(0xFF5538C8), background, ColorUtils.MIN_TEXT_CONTRAST)
             val secondary = accent?.secondary?.let {
-                ColorUtils.ensureContrast(it, background, ColorUtils.MIN_TEXT_CONTRAST)
-            } ?: Color(0xFF8FA3BF)
+                ColorUtils.ensureContrast(ColorUtils.mix(muted, it, 0.25f), background, ColorUtils.MIN_TEXT_CONTRAST)
+            } ?: muted
             val tertiary = accent?.tertiary?.let {
-                ColorUtils.ensureContrast(it, background, ColorUtils.MIN_TEXT_CONTRAST)
-            } ?: Color(0xFF38BDF8)
-            darkColorScheme(
+                ColorUtils.ensureContrast(ColorUtils.mix(pink, it, 0.3f), background, ColorUtils.MIN_TEXT_CONTRAST)
+            } ?: pink
+            lightColorScheme(
                 primary = primary,
-                onPrimary = ColorUtils.readableInk(primary),
-                primaryContainer = Color(0xFF10283A),
-                onPrimaryContainer = Color(0xFFE7F8FF),
+                onPrimary = Color(0xFFFFFBFD),
+                primaryContainer = Color(0xFFF6D2F0),
+                onPrimaryContainer = text,
                 secondary = secondary,
-                onSecondary = ColorUtils.readableInk(secondary),
-                secondaryContainer = elevated,
-                onSecondaryContainer = Color(0xFFF1F5FF),
+                onSecondary = Color(0xFFFFFBFD),
+                secondaryContainer = Color(0xFFDDE8FF),
+                onSecondaryContainer = text,
                 tertiary = tertiary,
-                onTertiary = ColorUtils.readableInk(tertiary),
+                onTertiary = text,
                 background = background,
-                onBackground = Color(0xFFF1F5FF),
+                onBackground = text,
                 surface = surface,
-                onSurface = Color(0xFFF1F5FF),
+                onSurface = text,
                 surfaceVariant = elevated,
-                onSurfaceVariant = Color(0xFF8FA3BF),
-                outline = Color(0x2A52C8FF),
-                outlineVariant = Color(0x6638BDF8),
-                inverseSurface = Color(0xFF1D283A),
-                inverseOnSurface = Color(0xFFF1F5FF),
-                error = Color(0xFFFFB4AB),
-                onError = Color(0xFF3A0907),
+                onSurfaceVariant = ColorUtils.ensureContrast(muted, elevated, ColorUtils.MIN_TEXT_CONTRAST),
+                outline = indigo,
+                outlineVariant = Color(0xFFD9C6FF),
+                inverseSurface = Color(0xFF2E1B75),
+                inverseOnSurface = Color(0xFFFFFBFD),
+                error = Color(0xFF9B1C4A),
+                onError = Color(0xFFFFFBFD),
             )
         }
         ThemeMode.DARK, ThemeMode.AMOLED -> {
@@ -167,11 +170,21 @@ fun PrismyTheme(
         labelMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp),
         labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 11.sp),
     )
+    val shapes = if (mode == ThemeMode.PLASMA_OVERDOSE) {
+        Shapes(
+            small = RoundedCornerShape(2.dp),
+            medium = RoundedCornerShape(3.dp),
+            large = RoundedCornerShape(4.dp),
+            extraLarge = RoundedCornerShape(6.dp),
+        )
+    } else {
+        Shapes()
+    }
     CompositionLocalProvider(
         LocalArtPalette provides dynamicPalette,
         LocalContentColor provides scheme.onBackground,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = typography, shapes = shapes, content = content)
     }
 }
 
